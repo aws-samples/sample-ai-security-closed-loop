@@ -1,0 +1,18 @@
+# build output (contains the generated config.json, code package and template)
+build/
+__pycache__/
+*.pyc
+
+# environment-specific values (account IDs, agent space IDs)
+config/overrides.json
+
+# AWS Architecture Icons package: download from https://aws.amazon.com/architecture/icons/ and extract to vendor/aws-icons/svg
+vendor/
+
+.DS_Store
+web/node_modules/
+web/dist/
+web/public/model.js
+
+# Slingshot scan exports
+ai-security-closed-loop.json

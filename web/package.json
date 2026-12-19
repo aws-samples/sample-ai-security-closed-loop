@@ -1,0 +1,21 @@
+{
+  "name": "secloop-console",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "prebuild": "node -e \"require('fs').copyFileSync('../console/model.js','public/model.js')\"",
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@cloudscape-design/components": "^3.0.1440",
+    "@cloudscape-design/global-styles": "^1.0.73",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.0"
+  }
+}

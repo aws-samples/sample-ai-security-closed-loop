@@ -1,0 +1,18 @@
+This sample does not include third-party source code in the repository. The following third-party components are
+downloaded when the sample is built or deployed, and are used under their own licenses.
+
+Console (web/, installed by `npm ci` from package-lock.json and bundled into web/dist)
+  - @cloudscape-design/components, @cloudscape-design/global-styles   Apache License 2.0   https://github.com/cloudscape-design
+  - react, react-dom                                                   MIT License          https://github.com/facebook/react
+  - vite, @vitejs/plugin-react (build only)                            MIT License          https://github.com/vitejs
+
+Lambda code package (installed by `pip install boto3` in deploy/deploy.sh)
+  - boto3, botocore, s3transfer                                        Apache License 2.0   https://github.com/boto/boto3
+  - jmespath                                                           MIT License          https://github.com/jmespath/jmespath.py
+  - python-dateutil                                                    Apache License 2.0 / BSD 3-Clause   https://github.com/dateutil/dateutil
+  - urllib3                                                            MIT License          https://github.com/urllib3/urllib3
+  - tzdata                                                             Apache License 2.0   https://github.com/python/tzdata
+
+Diagrams (diagrams/*.png, *.svg, *.drawio)
+  - AWS Architecture Icons, used as permitted by the AWS Architecture Icons terms
+    (https://aws.amazon.com/architecture/icons/). The icon package itself is not included (vendor/ is git-ignored).

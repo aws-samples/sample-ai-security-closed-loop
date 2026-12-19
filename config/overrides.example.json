@@ -1,0 +1,20 @@
+{
+ "analysis": {
+  "agent": {
+   "agentSpaceId": "<DevOps Agent space id>",
+   "pollMinutes": 2,
+   "timeoutMinutes": 40
+  }
+ },
+ "audit": {
+  "devRetentionDays": 1
+ },
+ "notify": {
+  "ses": {
+   "from": "security-alerts@your-domain.com"
+  },
+  "defaultTo": [
+   "security-oncall@your-domain.com"
+  ]
+ }
+}
