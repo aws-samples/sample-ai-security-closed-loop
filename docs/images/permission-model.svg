@@ -1,0 +1,278 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2028" viewBox="0 0 1400 2028">
+<defs><marker id="m-0972d3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0972d3"/></marker><marker id="m-d91515" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d91515"/></marker><marker id="m-037f0c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#037f0c"/></marker><marker id="m-5f6b7a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5f6b7a"/></marker><marker id="m-7d4bc1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d4bc1"/></marker></defs>
+<rect width="1400" height="2028" fill="#ffffff"/>
+<text x="20" y="30" font-size="20" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SecLoop 权限模型</text>
+<text x="20" y="52" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">A. 组织模式：部署在独立安全账号（推荐）  ·  B. 组织模式：部署在管理账号  ·  C. 单账号  ·  D. 各资源由谁创建</text>
+<rect x="20" y="66" width="660" height="150" rx="6" fill="#f4f4f4" stroke="#5f6b7a" stroke-width="1.2"/>
+<text x="30" y="84" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">人员与凭证</text>
+<text x="30" y="101" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">部署者：SecLoop 所在账号的管理员凭证，运行 deploy.sh / deploy-console.sh（唯一能修改权限边界的路径）</text>
+<text x="30" y="116.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">审批人：SecLoop 所在账号的 IAM 凭证，运行 scripts/approve.sh</text>
+<text x="30" y="132.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台用户：Cognito 账号 + TOTP，只拿到 JWT，没有 AWS 凭证</text>
+<text x="30" y="147.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">    SecLoopAdmin：修改配置 / 更新栈 / 开关组织管理 / 刷新费用 / 开启安全标准</text>
+<text x="30" y="163.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">    SecLoopViewer：全部只读        SecLoopAccount-&lt;账号 ID&gt;：只看所属账号的看板</text>
+<text x="30" y="178.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">告警收件人：只收邮件，不登录</text>
+<rect x="720" y="66" width="660" height="150" rx="6" fill="#fff7e6" stroke="#b8860b" stroke-width="1.2"/>
+<text x="730" y="84" font-size="12.5" font-weight="bold" fill="#8a5a00" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织管理账号（Management）</text>
+<text x="730" y="101" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">运行一次 deploy/org-bootstrap.sh（管理员凭证；默认只读预览，CONFIRM=yes 才执行）</text>
+<text x="730" y="116.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">开启可信访问：StackSets、Security Hub、Access Analyzer、CloudTrail、GuardDuty</text>
+<text x="730" y="132.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">把安全账号注册为委派管理员：上述 5 项 + IAM Identity Center（有组织实例时）</text>
+<text x="730" y="147.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">这些 API 只能由管理账号调用；不部署 SecLoop 资源，不创建 IAM 角色</text>
+<text x="730" y="163.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">服务托管 StackSet 不会部署到管理账号：管理账号只汇聚 Security Hub 发现</text>
+<rect x="20" y="256" width="1360" height="380" rx="10" fill="#f2f8fd" stroke="#0972d3" stroke-width="2"/>
+<text x="300" y="279" font-size="14" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号（Security Tooling，委派管理员）：主栈 secloop · 控制台栈 · 边界栈 secloop-boundary</text>
+<text x="40" y="306" font-size="12.5" font-weight="bold" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台</text>
+<text x="460" y="306" font-size="12.5" font-weight="bold" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">运行时角色</text>
+<text x="930" y="306" font-size="12.5" font-weight="bold" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织级资源（开启组织管理后才创建）</text>
+<rect x="40" y="316" width="390" height="48" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="334" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">CloudFront + Cognito</text>
+<text x="50" y="351" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">登录（无自助注册，强制 TOTP）</text>
+<rect x="40" y="374" width="390" height="48" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="392" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">API Gateway（JWT 校验）</text>
+<text x="50" y="409" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">只转发 /api/*，带用户组</text>
+<rect x="40" y="432" width="390" height="64" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="450" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Lambda secloop-console-api</text>
+<text x="50" y="467" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">服务端按用户组检查权限；加入 Security Hub / GuardDuty</text>
+<text x="50" y="482.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员（create-members）、开关组织管理</text>
+<rect x="40" y="506" width="390" height="120" rx="6" fill="#fff" stroke="#7d4bc1" stroke-width="1.2"/>
+<text x="50" y="524" font-size="12.5" font-weight="bold" fill="#7d4bc1" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-console-cfn（CloudFormation 服务角色）</text>
+<text x="50" y="541" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">“更新”按钮经它更新主栈；模板由固定代码生成，用户只提交配置</text>
+<text x="50" y="556.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">只能管理 secloop-* 资源；只能创建带权限边界的角色</text>
+<text x="50" y="572.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">不能修改边界，也不能修改控制台自己的角色</text>
+<text x="50" y="587.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet 只限名为 secloop-org-member 的一个</text>
+<rect x="460" y="316" width="440" height="40" rx="6" fill="#eef6ee" stroke="#037f0c" stroke-width="1.2"/>
+<text x="472" y="341" font-size="12" font-weight="bold" fill="#037f0c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">全部带权限边界 secloop-permissions-boundary（只有 deploy.sh 能改）</text>
+<rect x="460" y="366" width="440" height="44" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="470" y="384" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-collector</text>
+<text x="470" y="401" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">采集 CloudTrail 事件、IAM / Identity Center 扫描、安全标准</text>
+<rect x="460" y="418" width="440" height="44" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="470" y="436" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-pipeline</text>
+<text x="470" y="453" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">研判、写事件表、告警、归档 GuardDuty 发现</text>
+<rect x="460" y="470" width="440" height="44" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="470" y="488" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-remediation</text>
+<text x="470" y="505" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">启动 Runbook、复测</text>
+<rect x="460" y="522" width="440" height="44" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="470" y="540" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-automation</text>
+<text x="470" y="557" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SSM Runbook 执行：隔离身份、恢复 trail、隔离 EC2</text>
+<rect x="930" y="316" width="320" height="62" rx="6" fill="#fff" stroke="#d91515" stroke-width="1.2"/>
+<text x="940" y="334" font-size="12.5" font-weight="bold" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet secloop-org-member</text>
+<text x="940" y="351" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SERVICE_MANAGED · CallAs=DELEGATED_ADMIN</text>
+<text x="940" y="366.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">目标：全部账号或选定账号</text>
+<rect x="930" y="388" width="320" height="48" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="940" y="406" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Security Hub / GuardDuty 管理员</text>
+<text x="940" y="423" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员发现由服务汇聚到本账号（不经 IAM 角色）</text>
+<rect x="930" y="446" width="320" height="48" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="940" y="464" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织 trail、组织级 Access Analyzer</text>
+<text x="940" y="481" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">没有时才创建；关闭组织管理时删除</text>
+<rect x="930" y="504" width="320" height="62" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="940" y="522" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织事件总线 secloop-org</text>
+<text x="940" y="539" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">只接受本组织主体发送的事件</text>
+<text x="940" y="554.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">（aws:PrincipalOrgID）</text>
+<rect x="20" y="696" width="1360" height="240" rx="10" fill="#f7f7f7" stroke="#414d5c" stroke-width="2"/>
+<text x="40" y="721" font-size="14" font-weight="bold" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">纳管成员账号（每个账号一个 StackSet 实例；未纳管账号没有任何 SecLoop 资源）</text>
+<rect x="40" y="734" width="390" height="64" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="752" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">AWS Config 记录器（仅 IAM 资源）</text>
+<text x="50" y="769" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet 创建；账号已有记录器时不创建</text>
+<rect x="40" y="808" width="390" height="112" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="826" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Security Hub / GuardDuty（由服务自己开启）</text>
+<text x="50" y="843" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号 create-members 后，服务在成员账号开启</text>
+<text x="50" y="858.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">自己并创建服务关联角色；关闭组织管理时不关闭</text>
+<text x="50" y="874.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif"></text>
+<text x="50" y="889.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全标准：控制台确认后经 secloop-org-member</text>
+<text x="50" y="905.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">为没有标准的账号开启 FSBP</text>
+<rect x="460" y="734" width="440" height="120" rx="6" fill="#fff" stroke="#0972d3" stroke-width="1.2"/>
+<text x="470" y="752" font-size="12.5" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-org-member</text>
+<text x="470" y="769" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">信任：只允许安全账号的 collector / pipeline / remediation 三个角色</text>
+<text x="470" y="784.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">读：IAM 授权详情与密钥、CloudTrail 状态、EC2 实例、安全标准</text>
+<text x="470" y="800.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">写：向本账号 Security Hub 导入发现；开启 FSBP 标准（仅管理员在控制台确认后）</text>
+<text x="470" y="815.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">监测与处置模式：启动 SecLoopOrg-* / ContainIAMPrincipal Runbook，</text>
+<text x="470" y="831.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">  PassRole secloop-org-automation（仅传给 SSM）</text>
+<rect x="460" y="864" width="440" height="56" rx="6" fill="#fff" stroke="#0972d3" stroke-width="1.2"/>
+<text x="470" y="882" font-size="12.5" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-org-automation（仅监测与处置模式）</text>
+<text x="470" y="899" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Runbook 执行角色，权限与安全账号的 secloop-automation 相同</text>
+<rect x="930" y="734" width="200" height="186" rx="6" fill="#fff" stroke="#037f0c" stroke-width="1.2"/>
+<text x="940" y="752" font-size="12.5" font-weight="bold" fill="#037f0c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-org-forward-events</text>
+<text x="940" y="769" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">EventBridge 规则：只转发</text>
+<text x="940" y="784.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">检测规则关心的 CloudTrail</text>
+<text x="940" y="800.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">管理事件</text>
+<text x="940" y="815.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif"></text>
+<text x="940" y="831.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">角色只有</text>
+<text x="940" y="846.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">events:PutEvents</text>
+<text x="940" y="862.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">（目标 secloop-org）</text>
+<rect x="1150" y="734" width="210" height="186" rx="6" fill="#fff5f5" stroke="#d91515" stroke-width="1.2"/>
+<text x="1160" y="752" font-size="12.5" font-weight="bold" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSets 执行角色</text>
+<text x="1160" y="769" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">stacksets-exec-&lt;hash&gt;</text>
+<text x="1160" y="784.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">AdministratorAccess</text>
+<text x="1160" y="800.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">只信任 StackSets 服务</text>
+<text x="1160" y="815.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">（由服务关联角色</text>
+<text x="1160" y="831.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">…StackSetsOrgMember 创建）</text>
+<text x="1160" y="846.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">普通角色：SCP 可约束</text>
+<text x="1160" y="862.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">创建上面这些资源</text>
+<polyline points="235,216 235,314" fill="none" stroke="#5f6b7a" stroke-width="2" marker-end="url(#m-5f6b7a)"/>
+<text x="243" y="248" font-size="11.5" font-weight="bold" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">登录</text>
+<polyline points="1050,216 1050,254" fill="none" stroke="#5f6b7a" stroke-width="2" marker-end="url(#m-5f6b7a)"/>
+<text x="1058" y="240" font-size="11.5" font-weight="bold" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">委派管理员 ×6</text>
+<polyline points="1250,347 1305,347 1305,732" fill="none" stroke="#d91515" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#m-d91515)"/>
+<text x="1298" y="656" font-size="11.5" font-weight="bold" fill="#d91515" text-anchor="end" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">部署</text>
+<polyline points="680,574 680,732" fill="none" stroke="#0972d3" stroke-width="2" marker-end="url(#m-0972d3)"/>
+<text x="690" y="661" font-size="11.5" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">collector / pipeline / remediation</text>
+<text x="690" y="677" font-size="11.5" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">sts:AssumeRole（aws:ResourceOrgID = 本组织）</text>
+<polyline points="1030,732 1030,568" fill="none" stroke="#037f0c" stroke-width="2" marker-end="url(#m-037f0c)"/>
+<text x="1040" y="651" font-size="11.5" font-weight="bold" fill="#037f0c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">events:PutEvents</text>
+<polyline points="430,464 445,464 445,846 432,846" fill="none" stroke="#5f6b7a" stroke-width="2" marker-end="url(#m-5f6b7a)"/>
+<text x="437" y="669" font-size="11.5" font-weight="bold" fill="#5f6b7a" text-anchor="end" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">create-members（由服务开启）</text>
+<text x="20" y="958" font-size="11.5" font-weight="bold" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">图例：</text>
+<line x1="70" y1="954" x2="110" y2="954" stroke="#0972d3" stroke-width="2"/>
+<text x="118" y="958" font-size="11.5" font-weight="normal" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">扮演角色</text>
+<line x1="260" y1="954" x2="300" y2="954" stroke="#037f0c" stroke-width="2"/>
+<text x="308" y="958" font-size="11.5" font-weight="normal" fill="#037f0c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">发送事件</text>
+<line x1="450" y1="954" x2="490" y2="954" stroke="#d91515" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="498" y="958" font-size="11.5" font-weight="normal" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSets 部署（高权限）</text>
+<line x1="640" y1="954" x2="680" y2="954" stroke="#5f6b7a" stroke-width="2"/>
+<text x="688" y="958" font-size="11.5" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">登录 / 服务 API</text>
+<rect x="20" y="972" width="1360" height="58" rx="6" fill="#fff0f0" stroke="#d91515" stroke-width="1.5"/>
+<text x="30" y="990" font-size="12.5" font-weight="bold" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">注意：StackSets 委派管理员 = 安全账号能向所有成员账号部署任意模板</text>
+<text x="30" y="1007" font-size="12" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">红色路径不只用于 SecLoop：安全账号里任何有 CloudFormation 权限的管理员都能另建服务托管 StackSet。安全账号按 Tier-0 管理（少量人员、MFA、临时凭证、不跑工作负载、监控 StackSet 变更）；可用 SCP 限制 stacksets-exec-* 能创建的资源。</text>
+<line x1="20" y1="1058" x2="1380" y2="1058" stroke="#d1d5db" stroke-width="1"/>
+<text x="20" y="1088" font-size="17" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">B. 组织模式：部署在管理账号</text>
+<text x="20" y="1108" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织级授权由 SecLoop 在开启组织管理时自己完成（不需要 org-bootstrap.sh）；成员账号的监控与处置与 A 相同；差别见 D</text>
+<rect x="20" y="1124" width="860" height="250" rx="10" fill="#fff7e6" stroke="#b8860b" stroke-width="2"/>
+<text x="40" y="1148" font-size="14" font-weight="bold" fill="#8a5a00" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织管理账号：主栈 secloop · 控制台栈 · 边界栈（结构与 A 的安全账号相同）</text>
+<rect x="40" y="1162" width="400" height="112" rx="6" fill="#fff" stroke="#7d4bc1" stroke-width="1.2"/>
+<text x="50" y="1180" font-size="12.5" font-weight="bold" fill="#7d4bc1" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">开启组织管理时 secloop-console-api 自己执行</text>
+<text x="50" y="1197" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">开启可信访问（StackSets、Security Hub、Access Analyzer、</text>
+<text x="50" y="1212.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">CloudTrail、GuardDuty）</text>
+<text x="50" y="1228.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">把本账号设为 Security Hub、GuardDuty 管理员</text>
+<text x="50" y="1243.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">（这些 API 只有管理账号能调用，所以不需要 org-bootstrap.sh）</text>
+<rect x="40" y="1284" width="400" height="76" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="1302" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">IAM Identity Center</text>
+<text x="50" y="1319" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织实例就在本账号：Identity Center 扫描直接可用</text>
+<text x="50" y="1334.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">不需要委派</text>
+<rect x="460" y="1162" width="400" height="70" rx="6" fill="#fff" stroke="#d91515" stroke-width="1.2"/>
+<text x="470" y="1180" font-size="12.5" font-weight="bold" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet secloop-org-member</text>
+<text x="470" y="1197" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SERVICE_MANAGED · CallAs=SELF（属于本账号）</text>
+<text x="470" y="1212.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">目标：全部账号或选定账号（含安全账号等成员）</text>
+<rect x="460" y="1242" width="400" height="52" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="470" y="1260" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织 trail（AWS::CloudTrail::Trail 直接创建）</text>
+<text x="470" y="1277" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织级 Access Analyzer、组织事件总线同 A</text>
+<rect x="460" y="1304" width="400" height="56" rx="6" fill="#fff5f5" stroke="#d91515" stroke-width="1.2"/>
+<text x="470" y="1322" font-size="12.5" font-weight="bold" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">风险</text>
+<text x="470" y="1339" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SecLoop 角色或控制台被攻破 ≈ 组织最高权限（SCP、</text>
+<text x="470" y="1354.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">移出 / 关闭账号）：AWS 不建议在管理账号运行安全工具</text>
+<rect x="920" y="1124" width="460" height="250" rx="6" fill="#f7f7f7" stroke="#414d5c" stroke-width="1.2"/>
+<text x="930" y="1142" font-size="12.5" font-weight="bold" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号（含安全账号）</text>
+<text x="930" y="1159" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">与 A 相同：stacksets-exec-&lt;hash&gt; 创建 secloop-org-member、</text>
+<text x="930" y="1174.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">事件转发、Config 记录器、（监测与处置）secloop-org-automation</text>
+<text x="930" y="1190.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif"></text>
+<text x="930" y="1205.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Security Hub / GuardDuty：管理账号 create-members 后由服务开启</text>
+<text x="930" y="1221.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif"></text>
+<text x="930" y="1236.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">secloop-org-member 只信任管理账号的 collector / pipeline /</text>
+<text x="930" y="1252.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">remediation 三个角色</text>
+<text x="930" y="1267.5" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif"></text>
+<text x="930" y="1283.0" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">管理账号本身由主栈覆盖（不需要 StackSet）</text>
+<polyline points="860,1204 918,1204" fill="none" stroke="#d91515" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#m-d91515)"/>
+<text x="889" y="1196" font-size="11" font-weight="bold" fill="#d91515" text-anchor="middle" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">部署</text>
+<polyline points="860,1324 918,1324" fill="none" stroke="#0972d3" stroke-width="2" marker-end="url(#m-0972d3)"/>
+<text x="889" y="1316" font-size="11" font-weight="bold" fill="#0972d3" text-anchor="middle" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">扮演</text>
+<line x1="20" y1="1414" x2="1380" y2="1414" stroke="#d1d5db" stroke-width="1"/>
+<text x="20" y="1444" font-size="17" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">C. 单账号（不开启组织管理）</text>
+<text x="20" y="1464" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">只作用于部署所在的账号：没有 StackSet、没有委派管理员、没有跨账号角色</text>
+<rect x="20" y="1480" width="1360" height="110" rx="10" fill="#f2f8fd" stroke="#0972d3" stroke-width="2"/>
+<text x="40" y="1504" font-size="14" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">部署账号：主栈 secloop · 控制台栈 · 边界栈</text>
+<rect x="40" y="1518" width="640" height="60" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="50" y="1536" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">前置条件由主栈开启（预检只读、需确认；已有的不修改；删除栈时保留）</text>
+<text x="50" y="1553" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Security Hub CSPM + FSBP、GuardDuty detector、多区域 trail、Access Analyzer、Config 记录器（仅 IAM 资源）</text>
+<rect x="700" y="1518" width="660" height="60" rx="6" fill="#fff" stroke="#879596" stroke-width="1.2"/>
+<text x="710" y="1536" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">运行时角色同 A（都带权限边界）</text>
+<text x="710" y="1553" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">读写只限本账号；处置只通过列出的 Runbook；本账号若是其他账号的 Security Hub 管理员，其他账号的发现被忽略</text>
+<line x1="20" y1="1630" x2="1380" y2="1630" stroke="#d1d5db" stroke-width="1"/>
+<text x="20" y="1660" font-size="17" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">D. 各资源由谁创建</text>
+<text x="20" y="1680" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈 = deploy.sh 部署的 secloop 栈；控制台 = SecLoopAdmin 在“组织管理”页操作（secloop-console-api）；服务 = AWS 服务自己在成员账号开启</text>
+<rect x="20" y="1696" width="470" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="28" y="1715" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">资源</text>
+<rect x="490" y="1696" width="210" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="498" y="1715" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">C. 单账号</text>
+<rect x="700" y="1696" width="340" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="708" y="1715" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">A. 组织：安全账号</text>
+<rect x="1040" y="1696" width="340" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="1048" y="1715" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">B. 组织：管理账号</text>
+<rect x="20" y="1724" width="470" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="1743" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SecLoop 所在账号：Security Hub + FSBP、GuardDuty、trail、Access Analyzer、Config</text>
+<rect x="490" y="1724" width="210" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="498" y="1743" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈（没有时才建）</text>
+<rect x="700" y="1724" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="708" y="1743" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈（没有时才建）</text>
+<rect x="1040" y="1724" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="1048" y="1743" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈（没有时才建）</text>
+<rect x="20" y="1752" width="470" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="1771" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">可信访问、委派管理员</text>
+<rect x="490" y="1752" width="210" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="498" y="1771" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1752" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="708" y="1771" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">管理账号运行 org-bootstrap.sh</text>
+<rect x="1040" y="1752" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="1048" y="1771" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台（开启组织管理时）</text>
+<rect x="20" y="1780" width="470" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="1799" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号 Security Hub / GuardDuty</text>
+<rect x="490" y="1780" width="210" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="498" y="1799" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1780" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="708" y="1799" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台 create-members → 服务</text>
+<rect x="1040" y="1780" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="1048" y="1799" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台 create-members → 服务</text>
+<rect x="20" y="1808" width="470" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="1827" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号安全标准（FSBP）</text>
+<rect x="490" y="1808" width="210" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="498" y="1827" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1808" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="708" y="1827" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台确认 → secloop-org-member</text>
+<rect x="1040" y="1808" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="1048" y="1827" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">控制台确认 → secloop-org-member</text>
+<rect x="20" y="1836" width="470" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="1855" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号 secloop-org-member / 事件转发 / Config</text>
+<rect x="490" y="1836" width="210" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="498" y="1855" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1836" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="708" y="1855" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet（DELEGATED_ADMIN）</text>
+<rect x="1040" y="1836" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="1048" y="1855" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet（SELF）</text>
+<rect x="20" y="1864" width="470" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="1883" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号 Runbook 与 secloop-org-automation</text>
+<rect x="490" y="1864" width="210" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="498" y="1883" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1864" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="708" y="1883" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet（仅监测与处置）</text>
+<rect x="1040" y="1864" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="1048" y="1883" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet（仅监测与处置）</text>
+<rect x="20" y="1892" width="470" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="1911" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织 trail</text>
+<rect x="490" y="1892" width="210" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="498" y="1911" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1892" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="708" y="1911" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈自定义资源（trail 属于管理账号）</text>
+<rect x="1040" y="1892" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="1048" y="1911" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈 AWS::CloudTrail::Trail</text>
+<rect x="20" y="1920" width="470" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="1939" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">组织级 Access Analyzer、组织事件总线</text>
+<rect x="490" y="1920" width="210" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="498" y="1939" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1920" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="708" y="1939" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈</text>
+<rect x="1040" y="1920" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="1048" y="1939" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈</text>
+<rect x="20" y="1948" width="470" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="1967" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Identity Center 扫描</text>
+<rect x="490" y="1948" width="210" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="498" y="1967" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">本账号有实例时</text>
+<rect x="700" y="1948" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="708" y="1967" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">org-bootstrap.sh 委派 sso 后可用</text>
+<rect x="1040" y="1948" width="340" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="1048" y="1967" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">直接可用</text>
+<rect x="20" y="1976" width="470" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="1995" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">管理账号实时检测 / IAM 扫描 / 处置</text>
+<rect x="490" y="1976" width="210" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="498" y="1995" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">—</text>
+<rect x="700" y="1976" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="708" y="1995" font-size="11.5" font-weight="normal" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">不覆盖（StackSet 不部署到管理账号）</text>
+<rect x="1040" y="1976" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="1048" y="1995" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈覆盖</text>
+</svg>

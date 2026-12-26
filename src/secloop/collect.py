@@ -1,10 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 """① 汇聚: CloudTrail activity rules (EventBridge), IAM and Identity Center high-privilege scanners -> ASFF -> Security Hub."""
+import concurrent.futures
 import fnmatch
 import json
+import os
 
-from .common import ACCOUNT, REGION, acct_client, audit, client, config, import_findings, incidents, log, now_iso, org_accounts, org_enabled, product_arn, reconcile_scan, sha256
+from . import exposure
+from .common import ACCOUNT, REGION, acct_client, audit, client, config, import_findings, in_scope, incidents, log, now_iso, org_accounts, org_enabled, product_arn, reconcile_scan, sha256
 
 ADMIN_POLICY = "arn:aws:iam::aws:policy/AdministratorAccess"
 
@@ -57,6 +60,7 @@ RULE_META = {
     "trail_tamper":      ("TTPs/Defense Evasion", "CloudTrail 被停用 / 删除 / 篡改：{resource}"),
     "detector_disable":  ("TTPs/Defense Evasion", "安全服务被关闭：{event}"),
     "bulk_user_create":  ("TTPs/Persistence", "IAM 用户批量创建（疑似凭证泄漏）：{actor}"),
+    "sg_open_world":     ("Software and Configuration Checks/AWS Security Best Practices/Network Reachability", "安全组对公网开放：{resource}"),
 }
 
 
@@ -105,6 +109,14 @@ def _classify_inner(rule, d, acct):
     if rule in ("user_create", "mfa_removed", "trust_change"):
         a, t = _iam_principal(rp, acct)
         return a, t, None
+    if rule == "sg_open_world":
+        rules, gid = exposure.rules_of_event(d), exposure.group_of_event(d)
+        if not rules or not gid:
+            return None, None, None
+        cls, names = exposure.classify(rules)
+        arn = f"arn:aws:ec2:{d.get('awsRegion', REGION)}:{acct}:security-group/{gid}"
+        return arn, "AwsEc2SecurityGroup", {"secloop/groupId": gid, "secloop/portClass": cls, "secloop/services": ",".join(names),
+                                            "secloop/ports": "; ".join(exposure.port_text(r) for r in rules)[:1000]}
     if rule == "trail_tamper":
         if name not in TRAIL_EVENTS:
             return None, None, None
@@ -187,6 +199,9 @@ def ct_handler(event, _ctx):
         log.info("rule %s disabled in config", rule)
         return {"imported": 0}
     acct = str(d.get("recipientAccountId") or ev.get("account") or ACCOUNT)   # member events arrive through the organization bus
+    if not in_scope(acct, cfg):
+        log.info("account %s is not in the organization scope: event ignored", acct)
+        return {"imported": 0, "reason": "account not in scope"}
     if rule == "bulk_user_create":
         arn, rtype, extra = _bulk_user_create(d, cfg)
         extra = extra or {}
@@ -276,45 +291,52 @@ def idc_handler(_event, _ctx):
                 users[uid] = uid
         return users[uid]
 
-    findings = []
+    findings, skipped = [], {}
     for ps in ps_arns:
         matched = permission_set_risk(sso, ia, ps, cfg)
         if not matched:
             continue
         psname = sso.describe_permission_set(InstanceArn=ia, PermissionSetArn=ps)["PermissionSet"]["Name"]
         accts = [a for page in sso.get_paginator("list_accounts_for_provisioned_permission_set").paginate(InstanceArn=ia, PermissionSetArn=ps)
-                 for a in page["AccountIds"]]
+                 for a in page["AccountIds"] if in_scope(a, cfg)]
         for acct in accts:
-            for page in sso.get_paginator("list_account_assignments").paginate(InstanceArn=ia, AccountId=acct, PermissionSetArn=ps):
-                for a in page["AccountAssignments"]:
-                    ptype, pid = a["PrincipalType"], a["PrincipalId"]
-                    members = []
-                    if ptype == "USER":
-                        pname = user_name(pid)
-                    else:
-                        try:
-                            pname = ids.describe_group(IdentityStoreId=store, GroupId=pid).get("DisplayName", pid)
-                        except Exception:  # noqa: BLE001
-                            pname = pid
-                        if expand:
-                            for mp in ids.get_paginator("list_group_memberships").paginate(IdentityStoreId=store, GroupId=pid):
-                                members += [user_name(m["MemberId"]["UserId"]) for m in mp["GroupMemberships"] if "UserId" in m.get("MemberId", {})]
-                    rid = f"{ps}/{acct}/{ptype}/{pid}"
-                    who = f"{'用户' if ptype == 'USER' else '组'} {pname}"
-                    findings.append(_finding(
-                        "secloop-idc-" + sha256(rid)[:40], "secloop/idc/high_priv_assignment", "idc_high_priv", "idc_scan",
-                        f"Identity Center 高权限分配：{who} → {psname} @ {acct}",
-                        f"{who} 在账号 {acct} 被分配权限集 {psname}，其中包含高权限策略：{', '.join(matched)}。" + (f"组成员：{', '.join(members)}。" if members else ""),
-                        "Other", rid, severity_for(matched),
-                        {"secloop/permissionSet": psname, "secloop/policies": ",".join(matched), "secloop/principal": pname,
-                         "secloop/principalType": ptype, "secloop/members": ",".join(members), "secloop/exposure": "public"}))
+            try:
+                assignments = [a for page in sso.get_paginator("list_account_assignments").paginate(InstanceArn=ia, AccountId=acct, PermissionSetArn=ps)
+                               for a in page["AccountAssignments"]]
+            except Exception as e:  # noqa: BLE001 - e.g. a delegated administrator may not read the management account's assignments
+                skipped[acct] = str(e)[:200]
+                continue
+            for a in assignments:
+                ptype, pid = a["PrincipalType"], a["PrincipalId"]
+                members = []
+                if ptype == "USER":
+                    pname = user_name(pid)
+                else:
+                    try:
+                        pname = ids.describe_group(IdentityStoreId=store, GroupId=pid).get("DisplayName", pid)
+                    except Exception:  # noqa: BLE001
+                        pname = pid
+                    if expand:
+                        for mp in ids.get_paginator("list_group_memberships").paginate(IdentityStoreId=store, GroupId=pid):
+                            members += [user_name(m["MemberId"]["UserId"]) for m in mp["GroupMemberships"] if "UserId" in m.get("MemberId", {})]
+                rid = f"{ps}/{acct}/{ptype}/{pid}"
+                who = f"{'用户' if ptype == 'USER' else '组'} {pname}"
+                findings.append(_finding(
+                    "secloop-idc-" + sha256(rid)[:40], "secloop/idc/high_priv_assignment", "idc_high_priv", "idc_scan",
+                    f"Identity Center 高权限分配：{who} → {psname} @ {acct}",
+                    f"{who} 在账号 {acct} 被分配权限集 {psname}，其中包含高权限策略：{', '.join(matched)}。" + (f"组成员：{', '.join(members)}。" if members else ""),
+                    "Other", rid, severity_for(matched),
+                    {"secloop/permissionSet": psname, "secloop/policies": ",".join(matched), "secloop/principal": pname,
+                     "secloop/principalType": ptype, "secloop/members": ",".join(members), "secloop/exposure": "public"}))
     if findings:
         import_findings(findings)
     archived = 0
-    if (high_priv_policies(cfg) or cfg.get("identityRisk", {}).get("inlineWildcard")):
+    # an account that could not be read must not have its earlier findings archived as resolved
+    if not skipped and (high_priv_policies(cfg) or cfg.get("identityRisk", {}).get("inlineWildcard")):
         archived = reconcile_scan("secloop/idc/high_priv_assignment", {f["Id"] for f in findings}, "idc_scan")
-    audit("collector_run", {"collector": "idc_scan", "findings": len(findings), "archived": archived, "finding_ids": [f["Id"] for f in findings]})
-    return {"imported": len(findings), "archived": archived}
+    audit("collector_run", {"collector": "idc_scan", "findings": len(findings), "archived": archived, "finding_ids": [f["Id"] for f in findings],
+                            "skipped_accounts": skipped})
+    return {"imported": len(findings), "archived": archived, "skipped_accounts": skipped}
 
 
 def _trust_exposure(doc, acct=ACCOUNT):
@@ -345,7 +367,7 @@ def iam_handler(_event, _ctx):
     cfg = config()
     if not cfg["ingestion"]["sources"].get("iam_scan"):
         return {"imported": 0, "reason": "disabled"}
-    accounts = org_accounts() if org_enabled(cfg) else [ACCOUNT]
+    accounts = org_accounts(cfg) if org_enabled(cfg) else [ACCOUNT]
     total, archived, failed = 0, 0, {}
     for acct in accounts:
         try:
@@ -429,3 +451,97 @@ def _scan_iam_account(cfg, acct):
     if high or inline_ok:
         archived = reconcile_scan("secloop/iam/high_priv_policy", {f["Id"] for f in findings}, "iam_scan", account=acct)
     return len(findings), archived
+
+
+# ---------------------------------------------------------------- Security Hub standards of the managed accounts
+FSBP = "aws-foundational-security-best-practices/v/1.0.0"
+
+
+def _std_name(arn):
+    """arn:aws:securityhub:<region>::standards/<name>/v/<version> or arn:aws:securityhub:::ruleset/<name>/v/<version> -> "<name> v<version>"."""
+    path = arn.split(":", 5)[-1].split("/", 1)[-1]
+    name, _, ver = path.partition("/v/")
+    return f"{name} v{ver}" if ver else name
+
+
+def org_standards_handler(event, _ctx):
+    """Invoked by the console API (organization page). {"enable": [account IDs]} enables FSBP in those of them that are managed and
+    have no standard enabled; without it, only reports. IAM.x controls need a standard: an account added to Security Hub as a
+    member does not necessarily get the default standards (only new accounts under auto-enable do)."""
+    cfg = config()
+    if not org_enabled(cfg):
+        return {"error": "组织管理未开启"}
+    managed = org_accounts(cfg)
+    mgmt = (cfg.get("organization") or {}).get("managementAccount", "")
+    enable = {str(a) for a in event.get("enable") or []} & set(managed)
+    fsbp_arn = f"arn:aws:securityhub:{REGION}::standards/{FSBP}"
+    def check(acct):
+        row = {"account": acct, "standards": [], "fsbp": False}
+        if acct == mgmt and acct != ACCOUNT:   # the management account is not a StackSet target: no member role there
+            return dict(row, error="管理账号不在 StackSet 目标内，请在管理账号的 Security Hub 中检查")
+        try:
+            sh = acct_client("securityhub", acct)
+            subs = [x for x in sh.get_enabled_standards().get("StandardsSubscriptions", []) if x.get("StandardsStatus") != "DELETING"]
+            row["standards"] = sorted(_std_name(x["StandardsArn"]) for x in subs)
+            row["fsbp"] = any(x["StandardsArn"].endswith(FSBP) for x in subs)
+            if acct in enable and not subs:
+                sh.batch_enable_standards(StandardsSubscriptionRequests=[{"StandardsArn": fsbp_arn}])
+                row.update(enabled=True, fsbp=True, standards=[_std_name(fsbp_arn)])
+                audit("prerequisite", {"account": acct, "action": "enable_standard", "standard": FSBP, "by": event.get("caller", "")})
+        except Exception as e:  # noqa: BLE001 - e.g. member role not deployed yet, or Security Hub not enabled in the account
+            row["error"] = str(e)[:200]
+        return row
+    client("sts"), client("securityhub")   # create the shared clients before the threads (client creation is not thread-safe)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:   # the console API waits at most ~30 s (API Gateway)
+        rows = list(ex.map(check, managed))
+    return {"accounts": rows}
+
+
+# ---------------------------------------------------------------- public exposure: security groups open to 0.0.0.0/0 or ::/0
+def exposure_handler(event, _ctx):
+    """Scheduled (or console "立即扫描"): security groups with public ingress and the resources using them, per managed account.
+    Writes a snapshot for the console page (s3://<artifacts>/exposure/latest.json) and one Security Hub finding per open group
+    that is used by a resource; findings of groups that were fixed are archived (reconcile)."""
+    cfg = config()
+    if not cfg["ingestion"]["sources"].get("exposure_scan") and not (event or {}).get("manual"):
+        return {"imported": 0, "reason": "disabled"}
+    accounts = org_accounts(cfg) if org_enabled(cfg) else [ACCOUNT]
+    groups, failed, total, archived = [], {}, 0, 0
+    for acct in accounts:
+        try:
+            found = exposure.scan(acct_client("ec2", acct), acct, REGION)
+        except Exception as e:  # noqa: BLE001 - one account (e.g. member role not deployed yet) must not stop the others
+            log.exception("exposure scan failed for %s", acct)
+            failed[acct] = str(e)[:200]
+            continue
+        groups += found
+        findings = [_exposure_finding(g) for g in found if g["resources"]]
+        if findings:
+            import_findings(findings)
+        total += len(findings)
+        archived += reconcile_scan("secloop/exposure/public_sg", {f["Id"] for f in findings}, "exposure_scan", account=acct)
+    snap = {"generated": now_iso(), "region": REGION, "accounts": accounts, "failed": failed, "groups": groups}
+    client("s3").put_object(Bucket=os.environ["ARTIFACTS_BUCKET"], Key="exposure/latest.json", ContentType="application/json",
+                            Body=json.dumps(snap, ensure_ascii=False).encode())
+    audit("collector_run", {"collector": "exposure_scan", "accounts": len(accounts), "groups": len(groups), "findings": total,
+                            "archived": archived, "failed": failed})
+    return {"groups": len(groups), "imported": total, "archived": archived, "failed": failed}
+
+
+def _exposure_finding(g):
+    res = g["resources"]
+    pub = [r for r in res if r["publicIp"] or r["ipv6"]]
+    ports = "; ".join(r["text"] for r in g["rules"])
+    what = "、".join(sorted({r["type"] for r in res}))
+    sev = {"sensitive": "HIGH", "open": "MEDIUM", "web": "LOW"}.get(g["level"], "LOW")
+    arn = f"arn:aws:ec2:{g['region']}:{g['account']}:security-group/{g['groupId']}"
+    return _finding(
+        "secloop-exp-" + sha256(arn)[:40], "secloop/exposure/public_sg", "exposure_public", "exposure_scan",
+        f"安全组对公网开放：{g['groupId']}（{g['groupName']}）· {ports}"[:256],
+        (f"账号 {g['account']}：安全组 {g['groupId']}（{g['groupName']}，VPC {g['vpcId']}）允许来自 0.0.0.0/0 或 ::/0 的入站：{ports}。"
+         f"使用它的资源 {len(res)} 个（{what}），其中有公网地址的 {len(pub)} 个"
+         + (f"：{', '.join((r['id'] + ' ' + (r['publicIp'] or ','.join(r['ipv6']))) for r in pub[:5])}" if pub else "") + "。")[:1024],
+        "AwsEc2SecurityGroup", arn, sev,
+        {"secloop/groupId": g["groupId"], "secloop/portClass": g["portClass"], "secloop/level": g["level"], "secloop/services": ",".join(g["services"]),
+         "secloop/ports": ports[:1000], "secloop/resources": str(len(res)), "secloop/publicResources": str(len(pub)),
+         "secloop/exposure": "public" if pub else "internal"}, account=g["account"])

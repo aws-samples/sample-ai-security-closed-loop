@@ -12,7 +12,8 @@ export const opt = (pairs) => pairs.map(([value, label]) => ({value, label}));
 export const pick = (pairs, v) => opt(pairs).find(o => o.value === v) || null;
 export const RULE_NAME = Object.fromEntries(M.LABEL_RULES.map(r => [r.id, r.name]));
 export const ruleName = (id) => RULE_NAME[id] || RULE_NAME["ct:" + id] || {iam_high_priv: "IAM 高权限扫描", idc_high_priv: "Identity Center 高权限分配",
-  aa_external: "Access Analyzer 外部访问", aa_unused: "Access Analyzer 未使用访问", leak_reported: "人工报告疑似凭证泄漏"}[id] || id || "-";
+  aa_external: "Access Analyzer 外部访问", aa_unused: "Access Analyzer 未使用访问", leak_reported: "人工报告疑似凭证泄漏",
+  exposure_public: "公网暴露扫描"}[id] || id || "-";
 
 /* label shown as a coloured dot + its name: colour never carries the meaning alone */
 export function LabelBadge({cfg, level}) {

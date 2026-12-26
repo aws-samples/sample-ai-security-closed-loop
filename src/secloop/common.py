@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 
 import boto3
@@ -60,11 +61,118 @@ def org_enabled(cfg=None):
     return bool(((cfg or config()).get("organization") or {}).get("enabled"))
 
 
-def org_accounts():
-    """Active accounts of the organization (this account first)."""
+def finding_account(f):
+    """Account that owns the finding's resource. Organization-level Access Analyzer findings carry the analyzer's
+    (delegated admin) account in AwsAccountId and the real owner in ProductFields.ResourceOwnerAccount."""
+    return str((f.get("ProductFields") or {}).get("ResourceOwnerAccount") or f.get("AwsAccountId") or ACCOUNT)
+
+
+# ---------------------------------------------------------------- GuardDuty findings (through Security Hub CSPM)
+def is_guardduty(f):
+    return f.get("ProductName") == "GuardDuty" or "/product/aws/guardduty" in f.get("ProductArn", "")
+
+
+def gd_band(f):
+    """GuardDuty severity (Severity.Product, 1.0-10.0) -> critical / high / medium / low (GuardDuty's own bands)."""
+    sev = (f.get("Severity") or {}).get("Product")
+    try:
+        v = float(sev)
+    except (TypeError, ValueError):
+        v = {"CRITICAL": 9.0, "HIGH": 7.0, "MEDIUM": 4.0}.get((f.get("Severity") or {}).get("Label"), 1.0)
+    return "critical" if v >= 9 else "high" if v >= 7 else "medium" if v >= 4 else "low"
+
+
+def gd_context(f):
+    """What a GuardDuty finding is about: type, kind (iam / ec2 / s3 / other), the acting IAM principal or the instance."""
+    acct = finding_account(f)
+    ctx = {"type": ((f.get("Types") or [""])[0]).split("/")[-1], "kind": "other", "principal": "", "principal_type": "",
+           "access_key_id": "", "instance_id": "", "resource": "", "resource_type": ""}
+    # what the finding is about comes from its type (ThreatPurpose:ResourceTypeAffected-ThreatFamily...), not from the order of
+    # Resources: e.g. UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration lists the instance first and the credentials second
+    affected = ctx["type"].split(":", 1)[-1].split("-")[0].split("/")[0]
+    types = [r.get("Type", "") for r in f.get("Resources") or []]
+    want = {"IAMUser": "AwsIamAccessKey", "EC2": "AwsEc2Instance", "S3": "AwsS3Bucket"}.get(affected)
+    if not want and affected in ("Runtime", "Malware", "Execution") and "AwsEc2Instance" in types:
+        want = "AwsEc2Instance"
+    for r in sorted(f.get("Resources") or [], key=lambda r: r.get("Type") != want):   # the affected resource first
+        t = r.get("Type", "")
+        if want and t != want:
+            continue
+        if t == "AwsIamAccessKey":
+            d = (r.get("Details") or {}).get("AwsIamAccessKey") or {}
+            ptype, name = d.get("PrincipalType", ""), d.get("PrincipalName") or d.get("UserName") or ""
+            ctx.update(kind="iam", principal_type=ptype)
+            if ptype == "IAMUser" and name:
+                ctx["principal"] = f"arn:aws:iam::{acct}:user/{name}"
+                key = r.get("Id", "").split(":")[-1]
+                ctx["access_key_id"] = key if key.startswith("AKIA") else ""
+            elif ptype == "AssumedRole" and name:
+                ctx["principal"] = f"arn:aws:iam::{acct}:role/{name}"
+            elif ptype == "Root":
+                ctx["principal"] = f"arn:aws:iam::{acct}:root"
+            ctx.update(resource=ctx["principal"] or r.get("Id", ""), resource_type=t)
+            break
+        if t == "AwsEc2Instance":
+            ctx.update(kind="ec2", instance_id=r.get("Id", "").split("/")[-1], resource=r.get("Id", ""), resource_type=t)
+            break
+        if t.startswith("AwsS3"):
+            ctx.update(kind="s3", resource=r.get("Id", ""), resource_type=t)
+            break
+    if not ctx["resource"]:
+        first = (f.get("Resources") or [{}])[0]
+        ctx.update(resource=first.get("Id", ""), resource_type=first.get("Type", ""))
+    return ctx
+
+
+def archive_guardduty(finding_id):
+    """Archive a GuardDuty finding after SecLoop closed its incident. A member account's finding is archived by the
+    GuardDuty administrator (this account) through its own detector. Best effort: Security Hub already shows it resolved."""
+    m = re.match(r"arn:aws:guardduty:[^:]+:(\d+):detector/([^/]+)/finding/(.+)$", finding_id or "")
+    if not m:
+        return False
+    acct, det, fid = m.groups()
+    gd = client("guardduty")
+    if acct != ACCOUNT:
+        det = (gd.list_detectors().get("DetectorIds") or [det])[0]
+    try:
+        gd.archive_findings(DetectorId=det, FindingIds=[fid])
+        return True
+    except Exception as e:  # noqa: BLE001 - e.g. not the member's administrator
+        log.warning("GuardDuty archive of %s failed: %s", finding_id, e)
+        return False
+
+
+def principal_of(arn):
+    """IAM principal ARN of an actor: assumed-role sessions -> their role (so CloudTrail actors and GuardDuty principals compare)."""
+    m = re.match(r"arn:aws:sts::(\d+):assumed-role/([^/]+)/", arn or "")
+    return f"arn:aws:iam::{m.group(1)}:role/{m.group(2)}" if m else (arn or "")
+
+
+def org_scope(cfg=None):
+    """Accounts SecLoop manages in organization mode: None = every account of the organization (scope "all"),
+    otherwise the selected account IDs. This account (where SecLoop runs) is always in scope."""
+    o = (cfg or config()).get("organization") or {}
+    if not o.get("enabled") or o.get("scope", "all") != "selected":
+        return None
+    return {str(a) for a in o.get("accounts") or []} | {ACCOUNT}
+
+
+def in_scope(account, cfg=None):
+    """Whether events / findings of this account should be processed. Without organization mode only this account:
+    a Security Hub administrator also receives its member accounts' findings."""
+    c = cfg or config()
+    if not ((c.get("organization") or {}).get("enabled")):
+        return str(account) == ACCOUNT
+    scope = org_scope(c)
+    return scope is None or str(account) in scope
+
+
+def org_accounts(cfg=None):
+    """Active accounts of the organization that are in scope (this account first)."""
+    scope = org_scope(cfg)
     out = [ACCOUNT]
     for page in client("organizations").get_paginator("list_accounts").paginate():
-        out += [a["Id"] for a in page["Accounts"] if a["Status"] == "ACTIVE" and a["Id"] != ACCOUNT]
+        out += [a["Id"] for a in page["Accounts"] if a["Status"] == "ACTIVE" and a["Id"] != ACCOUNT and (scope is None or a["Id"] in scope)]
     return out
 
 
@@ -219,7 +327,10 @@ def incidents():
 
 def incident_key_of(f):
     """Same key as triage: (generator, first resource, account). Control findings: generator = security control id."""
-    return sha256(f.get("GeneratorId"), (f.get("Resources") or [{}])[0].get("Id"), f.get("AwsAccountId", ACCOUNT))
+    if is_guardduty(f):   # GeneratorId is the detector; IAM findings carry a new temporary access key per session -> type + principal
+        c = gd_context(f)
+        return sha256("guardduty", c["type"], c["resource"], finding_account(f))
+    return sha256(f.get("GeneratorId"), (f.get("Resources") or [{}])[0].get("Id"), finding_account(f))
 
 
 def close_incident(key, outcome, by):

@@ -80,9 +80,15 @@ find $BUILD/pkg -name "__pycache__" -prune -exec rm -rf {} +
 KEY=code/$(sha256sum $BUILD/code.zip | cut -c1-16).zip
 aws s3 cp --quiet $BUILD/code.zip "s3://$ART/$KEY"
 
+# permissions boundary of every main-stack role: its own stack, deployed only here with the caller's (administrator) credentials.
+# The console's CloudFormation service role cannot change it; a stack also remembers the service role of its last update,
+# which is why the boundary is not part of the main stack.
+python3 -I deploy/build_template.py --boundary $BUILD/boundary-template.json
+aws cloudformation deploy --stack-name "$STACK-boundary" --template-file $BUILD/boundary-template.json \
+  --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset
+
 python3 -I deploy/build_template.py $BUILD/config.json "$ART" "$KEY" $BUILD/template.json
 aws cloudformation deploy --stack-name "$STACK" --template-file $BUILD/template.json --s3-bucket "$ART" \
   --capabilities CAPABILITY_NAMED_IAM --parameter-overrides $PREREQ_PARAMS --no-fail-on-empty-changeset
-# a recorder created by the stack must be started explicitly
-# (the recorder created by the stack is started by the stack itself: custom resource PrereqSetup)
 aws cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].Outputs' --output table
+python3 -I deploy/cost_report.py || true   # this month's cost of the services SecLoop uses (Cost Explorer)

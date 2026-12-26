@@ -16,6 +16,7 @@ import http.server
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -66,6 +67,44 @@ def deployed_config():
     return json.load(open(tmp, encoding="utf-8"))
 
 
+# ---------------------------------------------------------------- this month's cost (Cost Explorer, cached: it charges per request)
+_COST = {"at": 0.0, "data": None}
+
+
+def month_cost_local(force=False):
+    """Same caching as the hosted console: one hour; a forced refresh at most once a minute."""
+    age = time.time() - _COST["at"]
+    if not _COST["data"] or age > 3600 or (force and age > 60):
+        sys.path.insert(0, os.path.join(ROOT, "deploy"))
+        from cost_report import CliCostExplorer, month_cost   # noqa: PLC0415
+        try:
+            _COST["data"], _COST["at"] = month_cost(CliCostExplorer()), time.time()
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Cost Explorer 不可用：{str(e)[:200]}"}
+    return dict(_COST["data"], cachedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_COST["at"])))
+
+
+# ---------------------------------------------------------------- public exposure (latest scan written by secloop-exposure-scanner)
+def exposure_local():
+    out, _ = stack_outputs()
+    p = subprocess.run(["aws", "s3", "cp", f"s3://{out['CodeS3Bucket']}/exposure/latest.json", "-", "--region", REGION],
+                       capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        if "404" in p.stderr or "Not Found" in p.stderr or "NoSuchKey" in p.stderr:
+            return {"generated": None, "groups": [], "accounts": [], "failed": {}}
+        raise RuntimeError(p.stderr.strip()[:500])
+    return json.loads(p.stdout)
+
+
+def exposure_scan_local():
+    p = subprocess.run(["aws", "lambda", "invoke", "--function-name", "secloop-exposure-scanner", "--invocation-type", "Event",
+                        "--cli-binary-format", "raw-in-base64-out", "--payload", '{"manual": true}', os.devnull, "--region", REGION],
+                       capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.strip()[:500])
+    return {"state": "started"}
+
+
 # ---------------------------------------------------------------- dashboard (read-only)
 SEV_TO_LABEL = {"CRITICAL": "HIGH", "HIGH": "HIGH", "MEDIUM": "MEDIUM", "LOW": "LOW", "INFORMATIONAL": "LOW"}
 LEGACY = {"P1": "HIGH", "P2": "HIGH", "P3": "MEDIUM", "P4": "LOW"}
@@ -81,7 +120,10 @@ def _finding_row(f, source):
     rule = udf.get("secloop_rule")
     if not rule:
         cid = (f.get("Compliance") or {}).get("SecurityControlId", "")
-        rule = ("cspm:" + cid.replace(".", "_")) if cid.startswith("IAM.") else ("ct:" + pf["secloop/rule"]) if pf.get("secloop/rule") else source
+        sev = (f.get("Severity") or {}).get("Product")
+        band = ("critical" if float(sev) >= 9 else "high" if float(sev) >= 7 else "medium" if float(sev) >= 4 else "low") if isinstance(sev, (int, float)) else "low"
+        rule = (("cspm:" + cid.replace(".", "_")) if cid.startswith("IAM.") else ("ct:" + pf["secloop/rule"]) if pf.get("secloop/rule")
+                else ("gd:" + band) if source == "guardduty" else source)
     return {"source": source, "rule": rule, "label": udf.get("secloop_label") or SEV_TO_LABEL.get((f.get("Severity") or {}).get("Label"), "LOW"),
             "triaged": bool(udf.get("secloop_incident") or udf.get("secloop_label")), "workflow": (f.get("Workflow") or {}).get("Status", ""), "updated": f.get("UpdatedAt", "")}
 
@@ -96,6 +138,7 @@ def dashboard_data():
         "access_analyzer": {"ProductName": [{"Comparison": "EQUALS", "Value": "IAM Access Analyzer"}]},
         "iam_controls": {"ComplianceSecurityControlId": [{"Comparison": "PREFIX", "Value": "IAM."}],
                          "ComplianceStatus": [{"Comparison": "EQUALS", "Value": "FAILED"}]},
+        "guardduty": {"ProductName": [{"Comparison": "EQUALS", "Value": "GuardDuty"}]},
     }
     findings = []
     for src, flt in queries.items():
@@ -220,6 +263,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         "account": ident["Account"], "caller": ident["Arn"]})
             if path == "/api/dashboard":
                 return self._send(200, dashboard(refresh="refresh=1" in self.path))
+            if path == "/api/cost":
+                return self._send(200, month_cost_local())
+            if path == "/api/exposure":
+                return self._send(200, exposure_local())
             if path == "/api/config":
                 return self._send(200, deployed_config())
             if path == "/api/apply/status":
@@ -241,6 +288,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 p = subprocess.run(["python3", "-I", os.path.join(ROOT, "deploy", "preflight.py"), CONFIG_PATH], capture_output=True, text=True,
                                    timeout=300, env=dict(os.environ, AWS_REGION=REGION, AWS_DEFAULT_REGION=REGION))
                 return self._send(200, json.loads(p.stdout) if p.returncode == 0 else {"errors": [p.stderr[-500:]]})
+            if self.path == "/api/exposure/scan":
+                return self._send(202, exposure_scan_local())
+            if self.path == "/api/cost/refresh":
+                return self._send(200, month_cost_local(force=True))
             if self.path == "/api/apply":
                 with lock:
                     if job["state"] == "running":

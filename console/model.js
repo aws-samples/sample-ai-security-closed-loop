@@ -62,8 +62,9 @@ const SOURCES = [
   {id:"aa_ext",       L:1, kind:"free",   on:true,  name:"Access Analyzer 外部访问", desc:"跨账号/公开访问的资源与角色", q:s=>0, qu:"-", p:null},
   {id:"aa_unused", params:[["unusedAccessAge","未使用天数阈值","number",90]],    L:1, kind:"native", on:true,  name:"Access Analyzer 未使用访问", desc:"未使用角色、权限、凭证（含 AWSReservedSSO_*）", q:s=>s.iam*s.accounts, qu:"角色+用户", p:"aa_unused"},
   {id:"idc_scan", batch:true, params:[["interval","扫描间隔","select","24h",[["1h","每小时"],["6h","每 6 小时"],["24h","每天"]]]],     L:1, kind:"custom", on:true,  name:"Identity Center 高权限分配扫描", desc:"哪些用户 / 组被分配了包含高权限策略的权限集（按权限集实际附加的策略判断）", q:s=>1, qu:"采集器", p:"collector", per:"accounts", custom:true},
+  {id:"exposure_scan", batch:true, params:[["interval","扫描间隔","select","6h",[["1h","每小时"],["6h","每 6 小时"],["24h","每天"]]]], L:1, kind:"custom", on:true, name:"公网暴露扫描（安全组 0.0.0.0/0）", desc:"哪些安全组允许来自 0.0.0.0/0 或 ::/0 的入站、开放了哪些端口、被哪些资源（EC2、负载均衡器、RDS、Lambda 等网卡）使用、是否有公网地址；结果见“公网暴露”页", q:s=>1, qu:"采集器", p:"collector", per:"accounts", custom:true},
   {id:"iam_scan", batch:true, params:[["interval","扫描间隔","select","24h",[["6h","每 6 小时"],["24h","每天"]]]],    L:1, kind:"custom", on:true, name:"IAM 高权限扫描", desc:"IAM 用户 / 角色 / 组附加了高权限策略（含经组继承、内联 *:*）；单账号，多账号需各账号只读角色", q:s=>1, qu:"采集器", p:"collector", per:"accounts", custom:true},
-  {id:"gd", params:[["publishingFrequency","发现更新推送频率","select","FIFTEEN_MINUTES",[["FIFTEEN_MINUTES","15 分钟（推荐）"],["ONE_HOUR","1 小时"],["SIX_HOURS","6 小时（默认）"]]]],           L:2, kind:"native", on:false,  name:"GuardDuty 基础检测", desc:"CloudTrail 管理事件 + VPC Flow/DNS", q:s=>({a:s.ctM*s.accounts*s.regions,b:s.flowGB*s.accounts*s.regions}), qu:"M 事件 / GB", p:["gd_mgmt","gd_flow"]},
+  {id:"gd", params:[["publishingFrequency","新 detector 的发现推送频率","select","FIFTEEN_MINUTES",[["FIFTEEN_MINUTES","15 分钟（推荐）"],["ONE_HOUR","1 小时"],["SIX_HOURS","6 小时"]]]], L:1, threat:true, kind:"native", on:true, name:"GuardDuty 威胁检测", desc:"GuardDuty 发现经 Security Hub CSPM 汇聚：凭证外泄与异常 API 调用、EC2 挖矿 / 后门 / 恶意通信、S3 异常访问、EKS / RDS / Lambda 威胁、多阶段攻击序列。区域内没有 detector 时由栈开启（默认功能）；已有 detector 不修改", q:s=>s.ctEvM*s.accounts*s.regions, qu:"M 事件", p:"gd_mgmt"},
   {id:"gd_s3",       L:2, kind:"native", on:false,  name:"GuardDuty S3 保护", desc:"S3 数据事件异常访问", q:s=>s.s3evM*s.accounts*s.regions, qu:"M 事件", p:"gd_s3"},
   {id:"gd_rt",       L:2, kind:"native", on:false, name:"GuardDuty 运行时监控", desc:"EC2 / EKS / ECS 运行时威胁", q:s=>s.vcpu, qu:"vCPU", p:"gd_runtime"},
   {id:"insp_ec2", params:[["minSeverity","导入最低严重度","select","HIGH",[["CRITICAL","CRITICAL"],["HIGH","HIGH"],["MEDIUM","MEDIUM"]]]],     L:2, kind:"native", on:false,  name:"Inspector EC2", desc:"漏洞 + 网络可达性（端口公网暴露）", q:s=>s.ec2, qu:"实例", p:"insp_ec2"},
@@ -137,6 +138,11 @@ const LABEL_RULES = [
   {id:"ct:trust_change", group:"CloudTrail 规则", name:"修改角色信任策略", def:"MEDIUM"},
   {id:"ct:access_key_create", group:"CloudTrail 规则", name:"创建 IAM 访问密钥", def:"MEDIUM"},
   {id:"ct:user_create", group:"CloudTrail 规则", name:"创建 IAM 用户 / 登录密码", def:"LOW"},
+  {id:"ct:sg_open_world", group:"CloudTrail 规则", name:"安全组对公网开放：全部端口 / 管理或数据库端口（SSH、RDP、MySQL 等）", def:"HIGH"},
+  {id:"ct:sg_open_web", group:"CloudTrail 规则", name:"安全组对公网开放：仅 80 / 443 或其他端口", def:"LOW"},
+  {id:"exposure:sensitive", group:"公网暴露扫描", name:"全部端口 / 管理或数据库端口对公网开放，且有带公网地址的资源在用", def:"HIGH"},
+  {id:"exposure:open", group:"公网暴露扫描", name:"其他端口对公网开放且有资源在用（或敏感端口开放但资源无公网地址）", def:"MEDIUM", digest:true},   // 首次扫描可能很多：默认进日报
+  {id:"exposure:web", group:"公网暴露扫描", name:"仅 80 / 443 对公网开放且有资源在用", def:"LOW"},
   {id:"iam:admin", group:"IAM 高权限扫描", name:"附加 AdministratorAccess 或内联 *:*", def:"HIGH"},
   {id:"iam:other", group:"IAM 高权限扫描", name:"附加清单中其他高权限策略（如 Bedrock 全权限）", def:"MEDIUM"},
   {id:"idc:admin", group:"Identity Center 扫描", name:"权限集含管理员权限", def:"HIGH"},
@@ -144,6 +150,10 @@ const LABEL_RULES = [
   {id:"aa:public", group:"Access Analyzer", name:"外部访问：公开（任何人）", def:"HIGH"},
   {id:"aa:cross_account", group:"Access Analyzer", name:"外部访问：跨账号", def:"MEDIUM"},
   {id:"aa:unused", group:"Access Analyzer", name:"未使用的角色 / 权限 / 凭证", def:"LOW"},
+  {id:"gd:critical", group:"GuardDuty", name:"GuardDuty 严重（Critical，严重度 9.0–10.0，如攻击序列）", def:"HIGH"},
+  {id:"gd:high", group:"GuardDuty", name:"GuardDuty 高（High，7.0–8.9）", def:"HIGH"},
+  {id:"gd:medium", group:"GuardDuty", name:"GuardDuty 中（Medium，4.0–6.9）", def:"MEDIUM"},
+  {id:"gd:low", group:"GuardDuty", name:"GuardDuty 低（Low，1.0–3.9）", def:"LOW"},
   {id:"cspm:IAM_1", group:"IAM.x 控制项", name:"IAM.1 策略不含完全管理员权限 *:*", def:"HIGH"},
   {id:"cspm:IAM_2", group:"IAM.x 控制项", name:"IAM.2 用户不直接附加策略", def:"LOW"},
   {id:"cspm:IAM_3", group:"IAM.x 控制项", name:"IAM.3 访问密钥 90 天内轮换", def:"MEDIUM"},
@@ -213,6 +223,10 @@ const RUNBOOK_CATALOG = [
    params:"TrailName（取自发现）", rollback:"", verify:"trail IsLogging = true", link:SSM_DOC("SecLoop-RestoreCloudTrail"), src:"deploy/build_template.py（RunbookTrail）"},
   {id:"AWSSupport-ContainIAMPrincipal", deployed:true, owner:"AWS 托管", desc:"隔离 IAM 用户 / 角色：禁用访问密钥、移除控制台登录、附加拒绝策略并打标签；执行前把原配置备份到 S3，可用 Action=Restore 恢复。可能中断依赖该身份的应用。",
    params:"PrincipalType、PrincipalName、Action=Contain、DryRun、备份桶", rollback:"AWSSupport-ContainIAMPrincipal（Action=Restore）", verify:"访问密钥已禁用、控制台登录已移除、已附加拒绝策略", link:SSM_DOC("AWSSupport-ContainIAMPrincipal"), src:""},
+  {id:"SecLoop-IsolateEC2Instance", deployed:true, owner:"本方案", desc:"隔离 EC2 实例：把每个网卡的安全组换成不放行任何流量的 secloop-isolation（原安全组记在网卡标签上），并为每个 EBS 卷打快照留证。注意：已建立且被原安全组跟踪的连接可能持续到断开；实例不停机。",
+   params:"InstanceId（取自 GuardDuty 发现）、Snapshot", rollback:"SecLoop-RestoreEC2SecurityGroups", verify:"实例各网卡只剩 secloop-isolation 安全组", link:SSM_DOC("SecLoop-IsolateEC2Instance"), src:"deploy/build_template.py（RunbookIsolateEc2）"},
+  {id:"SecLoop-RestoreEC2SecurityGroups", deployed:true, owner:"本方案", desc:"回滚：按网卡标签恢复实例原来的安全组，移除隔离标签。快照保留。",
+   params:"InstanceId", rollback:"", verify:"各网卡恢复原安全组", link:SSM_DOC("SecLoop-RestoreEC2SecurityGroups"), src:"deploy/build_template.py（RunbookRestoreEc2）"},
   {id:"SecLoop-RestoreTrustPolicy", deployed:false, owner:"本方案（规划中）", desc:"把角色信任策略恢复到变更前的版本。", params:"RoleName、上一版本信任策略", rollback:"", verify:"Access Analyzer 发现变为 RESOLVED", link:"", src:""},
   {id:"SecLoop-ApplyRecommendedPolicy", deployed:false, owner:"本方案（规划中）", desc:"按 Access Analyzer 未使用访问建议收紧策略。", params:"发现 ID", rollback:"SecLoop-RestorePolicyVersion", verify:"Access Analyzer 发现变为 RESOLVED", link:"", src:""},
   {id:"SecLoop-RemoveAccountAssignment", deployed:false, owner:"本方案（规划中）", desc:"删除 Identity Center 中高权限权限集的账号分配。", params:"InstanceArn、PermissionSetArn、PrincipalId", rollback:"SecLoop-RecreateAccountAssignment", verify:"下次 Identity Center 扫描无该分配", link:"", src:""},
@@ -220,7 +234,10 @@ const RUNBOOK_CATALOG = [
 ];
 /* 剧本“匹配的发现类型”中的写法 → 标签规则 ID */
 const MATCH_TO_LABELS = {"IAM 高权限扫描":["iam:admin","iam:other"], "Identity Center 扫描":["idc:admin","idc:other"], "Access Analyzer 外部访问":["aa:public","aa:cross_account"],
-                         "Access Analyzer 未使用访问":["aa:unused"], "泄漏报告":["leak:reported"]};
+                         "Access Analyzer 未使用访问":["aa:unused"], "泄漏报告":["leak:reported"],
+                         "GuardDuty IAM":["gd:critical","gd:high","gd:medium","gd:low"], "GuardDuty EC2":["gd:critical","gd:high","gd:medium","gd:low"],
+                         "GuardDuty 其他":["gd:critical","gd:high","gd:medium","gd:low"],
+                         "ct:sg_open_world":["ct:sg_open_world","ct:sg_open_web"], "公网暴露扫描":["exposure:sensitive","exposure:open","exposure:web"]};
 function playbookLabels(pb) {
   const ids = new Set(LABEL_RULES.map(r => r.id));
   return pb.match.split("/").map(t => t.trim()).flatMap(t => MATCH_TO_LABELS[t] || (/^IAM\.\d+$/.test(t) ? ["cspm:" + t.replace(".", "_")] : [t])).filter(id => ids.has(id));
@@ -243,13 +260,13 @@ const CT_RULES = [
   {id:"detector_disable",  L:2, mode:"realtime",  sev:"CRITICAL", name:"安全服务被关闭", match:"guardduty:DeleteDetector / securityhub:DisableSecurityHub / config:StopConfigurationRecorder / access-analyzer:DeleteAnalyzer"},
   {id:"unusual_region",    L:2, mode:"aggregate", sev:"MEDIUM",   name:"非允许区域的 API 调用", match:"awsRegion 不在允许区域列表（排除全局服务）"},
   {id:"api_error_burst",   L:2, mode:"aggregate", sev:"MEDIUM",   name:"同一身份大量 AccessDenied", match:"errorCode = AccessDenied ≥ 20 次 / 15 分钟（侦察迹象）"},
-  {id:"sg_open_world",     L:3, mode:"realtime",  sev:"HIGH",     name:"安全组对 0.0.0.0/0 开放", match:"ec2:AuthorizeSecurityGroupIngress 含 0.0.0.0/0 或 ::/0"},
+  {id:"sg_open_world",     L:1, mode:"realtime",  sev:"HIGH",     name:"安全组对 0.0.0.0/0 开放", match:"ec2:AuthorizeSecurityGroupIngress / ModifySecurityGroupRules 新增来源 0.0.0.0/0 或 ::/0 的入站规则（按端口分级：全部端口 / 管理与数据库端口为高，仅 80/443 等为低）"},
   {id:"s3_public",         L:4, mode:"realtime",  sev:"HIGH",     name:"S3 桶被设为公开", match:"s3:PutBucketPolicy / PutBucketAcl / DeleteBucketPublicAccessBlock"},
   {id:"kms_delete",        L:4, mode:"realtime",  sev:"HIGH",     name:"KMS 密钥计划删除 / 停用", match:"kms:ScheduleKeyDeletion / DisableKey"},
 ];
 const BATCH_RULE_LAYERS = [1, 2];
 const DEPLOYED_CT_RULES = ["root_usage","root_access_key","console_no_mfa","admin_policy","access_key_create","user_create","trust_change","mfa_removed",
-                           "sso_admin_assign","bulk_user_create","trail_tamper","detector_disable"];
+                           "sso_admin_assign","bulk_user_create","trail_tamper","detector_disable","sg_open_world"];
 
 /* 处置剧本：按发现类型覆盖“层 × 优先级”矩阵。approval: auto | approve | prod_approve（生产需审批） */
 const PLAYBOOKS = [
@@ -265,8 +282,11 @@ const PLAYBOOKS = [
   {id:"pb_sso",      match:"ct:sso_admin_assign / Identity Center 扫描",      action:"APPROVAL_CHAT", runbook:"SecLoop-RemoveAccountAssignment", approval:"approve",      rollback:"SecLoop-RecreateAccountAssignment",  verify:"下次 Identity Center 扫描无该分配"},
   {id:"pb_trail",    match:"ct:trail_tamper",                                action:"AUTO_SSM",      runbook:"SecLoop-RestoreCloudTrail",       approval:"auto",         rollback:"",                                   verify:"trail IsLogging = true"},
   {id:"pb_detector", match:"ct:detector_disable",                            action:"AUTO_SSM",      runbook:"SecLoop-ReenableSecurityService", approval:"auto",         rollback:"",                                   verify:"服务状态恢复 ENABLED"},
+  {id:"pb_gd_iam",   match:"GuardDuty IAM",                                  action:"AUTO_SSM",      runbook:"AWSSupport-ContainIAMPrincipal",  approval:"approve",      rollback:"AWSSupport-ContainIAMPrincipal（Action=Restore）", verify:"访问密钥已禁用、控制台登录已移除、已附加拒绝策略"},
+  {id:"pb_gd_ec2",   match:"GuardDuty EC2",                                  action:"AUTO_SSM",      runbook:"SecLoop-IsolateEC2Instance",      approval:"approve",      rollback:"SecLoop-RestoreEC2SecurityGroups",   verify:"实例各网卡只剩 secloop-isolation 安全组"},
+  {id:"pb_gd_other", match:"GuardDuty 其他",                                 action:"NOTIFY",        runbook:"",                                approval:"auto",         rollback:"",                                   verify:"人工确认后在 Security Hub / GuardDuty 关闭"},
   {id:"pb_recon",    match:"ct:login_failures / ct:api_error_burst / ct:unusual_region", action:"NOTIFY", runbook:"",                           approval:"auto",         rollback:"",                                   verify:"DevOps Agent 报告确认后人工关闭"},
-  {id:"pb_sg",       match:"ct:sg_open_world / EC2.18 / EC2.19",             action:"AUTO_ASR",      runbook:"ASR：收紧安全组",                  approval:"approve", rollback:"SecLoop-RestoreSgRule",              verify:"控制项 EC2.18/19 恢复 PASSED"},
+  {id:"pb_sg",       match:"ct:sg_open_world / 公网暴露扫描",                 action:"NOTIFY",        runbook:"",                                approval:"auto",         rollback:"",                                   verify:"下次公网暴露扫描不再报告该安全组（扫描后自动关闭）"},
   {id:"pb_s3",       match:"ct:s3_public / S3.1 / S3.8",                     action:"AUTO_ASR",      runbook:"ASR：开启 S3 阻止公开访问",        approval:"auto",         rollback:"",                                   verify:"控制项 S3.8 恢复 PASSED"},
   {id:"pb_kms",      match:"ct:kms_delete",                                  action:"AUTO_SSM",      runbook:"SecLoop-CancelKeyDeletion",       approval:"approve",      rollback:"",                                   verify:"密钥状态恢复 Enabled"},
 ];
@@ -295,6 +315,10 @@ const PREREQS = [
   {id:"aa_ext", for:["aa_ext"], name:"Access Analyzer 外部访问分析器", svc:"IAM Access Analyzer",
    why:"产生外部 / 公开访问发现", check:"aws accessanalyzer list-analyzers --type ACCOUNT",
    enable:"aws accessanalyzer create-analyzer --analyzer-name secloop-external --type ACCOUNT", cost:"免费", scope:"每账号、每区域"},
+  {id:"gd", for:["gd"], name:"GuardDuty 已启用", svc:"Amazon GuardDuty",
+   why:"产生威胁检测发现（经 Security Hub CSPM 进入闭环）；区域内没有 detector 时由栈开启默认功能，已有 detector 不修改",
+   check:"aws guardduty list-detectors", enable:"aws guardduty create-detector --enable --finding-publishing-frequency FIFTEEN_MINUTES",
+   cost:"按分析的 CloudTrail 事件、VPC 流 / DNS 日志与各保护计划数据量计费；每个区域首次开启有 30 天免费试用", scope:"每账号、每区域"},
   {id:"aa_unused", for:["aa_unused"], name:"Access Analyzer 未使用访问分析器", svc:"IAM Access Analyzer",
    why:"产生未使用角色 / 权限 / 凭证发现", check:"aws accessanalyzer list-analyzers --type ACCOUNT_UNUSED_ACCESS",
    enable:"aws accessanalyzer create-analyzer --analyzer-name secloop-unused --type ACCOUNT_UNUSED_ACCESS --configuration '{\"unusedAccess\":{\"unusedAccessAge\":90}}'",
@@ -401,7 +425,7 @@ function taImportPlan(cfg) {
 function defaults() {
   return {
     version: 7,
-    organization: {enabled:false, mode:"monitor"},   // mode: monitor（仅监测）| remediate（监测与处置）   // 组织管理：只能在控制台“组织管理”页开启（组织管理账号）
+    organization: {enabled:false, mode:"monitor", scope:"all", accounts:[]},   // mode: monitor（仅监测）| remediate（监测与处置）；scope: all | selected（accounts 为纳管账号 ID）；只能在控制台“组织管理”页开启（推荐部署在由管理账号授权的独立安全账号）
     prereqs: {},
     identityRisk: {policies:"arn:aws:iam::aws:policy/AdministratorAccess,arn:aws:iam::aws:policy/AmazonBedrockFullAccess", inlineWildcard:true},  // 高权限策略清单：扫描器与“授予高权限策略”规则共用   // 账号 → prod | nonprod | sandbox；未列出的账号按 default（默认按生产对待）
     sizing: Object.fromEntries(SIZING.map(([k,,v]) => [k, v])),
@@ -422,7 +446,7 @@ function defaults() {
     notify: {
       ses: {from:""},                                   // SES 发件地址（已验证的邮箱或其域名下的地址）
       defaultTo: ["security-oncall@example.com"],       // 某条发现未填写收件人时使用
-      rules: Object.fromEntries(LABEL_RULES.map(r => [r.id, {when: r.def === "LOW" ? "digest" : "immediate", to: []}])),   // 按发现：告警时机 + 收件人
+      rules: Object.fromEntries(LABEL_RULES.map(r => [r.id, {when: r.def === "LOW" || r.digest ? "digest" : "immediate", to: []}])),   // 按发现：告警时机 + 收件人（digest:true = 默认日报）
       digest: {time:"09:30", to:[]},
       loopFailure: {to:[]},                             // 闭环异常（采集 / 处置失败、复测未通过）
     },
@@ -449,8 +473,14 @@ function defaults() {
 function merge(base, over) {
   if (over === null || typeof over !== "object" || Array.isArray(over) || typeof base !== "object" || Array.isArray(base)) return over === undefined ? base : over;
   const o = {...base};
-  for (const k of Object.keys(over)) o[k] = k in base ? merge(base[k], over[k]) : over[k];
+  for (const k of Object.keys(over)) o[k] = k in base ? (k === "playbooks" ? mergeById(base[k], over[k]) : merge(base[k], over[k])) : over[k];
   return o;
+}
+/* playbooks of an older deployment are kept as they are; playbooks added in a newer version are appended with their defaults */
+function mergeById(base, over) {
+  if (!Array.isArray(base) || !Array.isArray(over)) return over;
+  const have = new Set(over.map(x => x.id));
+  return [...over, ...base.filter(x => !have.has(x.id))];
 }
 
 const price = (cfg, k) => Number(cfg.prices[k]) || 0;

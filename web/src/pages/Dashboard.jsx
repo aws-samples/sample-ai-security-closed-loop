@@ -19,7 +19,7 @@ import Alert from "@cloudscape-design/components/alert";
 import Spinner from "@cloudscape-design/components/spinner";
 import {LV, LabelBadge, Muted, api, fmt, ruleName} from "../common.jsx";
 
-const SRC = {secloop: "闭环检测（CloudTrail 规则 / 扫描器）", access_analyzer: "IAM Access Analyzer", iam_controls: "IAM.x 控制项"};
+const SRC = {secloop: "闭环检测（CloudTrail 规则 / 扫描器）", access_analyzer: "IAM Access Analyzer", iam_controls: "IAM.x 控制项", guardduty: "GuardDuty"};
 const ST = {open: ["pending", "未关闭"], closed: ["success", "已关闭"], failed: ["error", "失败"]};
 const EX = [["SUCCEEDED", "成功", "success"], ["RUNNING", "运行中", "in-progress"], ["FAILED", "失败", "error"], ["TIMED_OUT", "超时", "error"], ["ABORTED", "中止", "stopped"]];
 
@@ -32,7 +32,30 @@ function ChartBox({title, description, chart, table}) {
 }
 const MiniTable = ({cols, rows}) => <Table variant="embedded" columnDefinitions={cols} items={rows} empty={<Muted>无数据</Muted>} />;
 
-export default function Dashboard({cfg}) {
+/* this month's cost of the services SecLoop uses (Cost Explorer; cached 1 h on the server, administrators can refresh) */
+function CostCard({canRefresh}) {
+  const [c, setC] = useState(null), [busy, setBusy] = useState(false);
+  const get = async (force) => {
+    setBusy(true);
+    try { setC(await api(force ? "/api/cost/refresh" : "/api/cost", force ? {} : undefined)); } catch (e) { setC({error: e.message}); }
+    setBusy(false);
+  };
+  useEffect(() => { get(false); }, []);
+  const usd = (v) => "$" + Number(v || 0).toFixed(2);
+  return <Container header={<Header variant="h2"
+      description={c?.cachedAt ? `${c.period} · 数据读取于 ${fmt(c.cachedAt)} UTC（缓存 1 小时；Cost Explorer 数据每天更新数次，可能滞后 24 小时）` : "Cost Explorer"}
+      actions={canRefresh && <Button iconName="refresh" loading={busy} onClick={() => get(true)}>刷新费用</Button>}>当月费用（美元）</Header>}>
+    {!c ? <Spinner /> : c.error ? <Muted>{c.error}</Muted> : <SpaceBetween size="s">
+      <ColumnLayout columns={3} variant="text-grid">
+        {[["截至今天", c.monthToDate], ["本月剩余预测", c.forecast], ["全月约", c.estimatedMonth]].map(([k, n]) =>
+          <div key={k}><Box variant="awsui-key-label">{k}</Box><Box variant="awsui-value-large">{usd(n)}</Box></div>)}
+      </ColumnLayout>
+      <Box>{(c.byService || []).slice(0, 8).map(x => `${x.service} ${usd(x.amount)}`).join(" · ") || "本月尚无费用数据"}</Box>
+      {(c.notes || []).map((n, i) => <Muted key={i}>{n}</Muted>)}
+    </SpaceBetween>}</Container>;
+}
+
+export default function Dashboard({cfg, stack}) {
   const [data, setData] = useState(null), [err, setErr] = useState(""), [days, setDays] = useState({value: "14", label: "最近 14 天"});
   const [fs, setFs] = useState({value: "", label: "全部状态"}), [fl, setFl] = useState({value: "", label: "全部标签"}), [page, setPage] = useState(1);
   const [fa, setFa] = useState({value: "", label: "全部账号"});
@@ -79,6 +102,7 @@ export default function Dashboard({cfg}) {
       <Container><ColumnLayout columns={6} variant="text-grid">
         {tiles.map(([k, n, s], i) => <div key={i}><Box variant="awsui-key-label">{k}</Box><Box variant="awsui-value-large">{n}</Box><Muted>{s}</Muted></div>)}
       </ColumnLayout></Container>
+      {stack && !stack.scopedAccounts && <CostCard canRefresh={!!stack.canUpdate} />}
       <Grid gridDefinition={[{colspan: {default: 12, l: 7}}, {colspan: {default: 12, l: 5}}]}>
         <ChartBox title="每日新增事件" description="按标签"
           chart={<BarChart height={240} stackedBars hideFilter xScaleType="categorical" series={series(v.daily.map(d => ({...d, x: d.day.slice(5)})), "x")}

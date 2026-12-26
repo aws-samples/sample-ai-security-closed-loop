@@ -16,7 +16,7 @@ import sys
 CFG = json.load(open(sys.argv[1], encoding="utf-8"))
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 out = {"params": {"EnableSecurityHub": "false", "CreateTrail": "false", "CreateExternalAnalyzer": "false", "CreateUnusedAnalyzer": "false",
-                  "CreateConfigRecorder": "false", "EnableFsbp": "false"},
+                  "CreateConfigRecorder": "false", "EnableFsbp": "false", "EnableGuardDuty": "false"},
        "enable": [], "ok": [], "warnings": [], "errors": []}
 
 
@@ -115,12 +115,27 @@ if src.get("cspm_iam"):
     elif ok2:
         out["ok"].append("Security Hub 已启用安全标准（IAM.x 控制项包含在 FSBP / CIS 中）")
 
+# 4c. GuardDuty: threat findings (default features). An existing detector is used as it is and never changed.
+if src.get("gd"):
+    ok, r = aws("guardduty", "list-detectors")
+    if ok and not r.get("DetectorIds"):
+        out["params"]["EnableGuardDuty"] = "true"
+        out["enable"].append("GuardDuty（默认功能：基础数据源 + 默认保护计划；按分析的事件与日志量计费，新区域首 30 天免费）")
+    elif ok:
+        ok2, det = aws("guardduty", "get-detector", "--detector-id", r["DetectorIds"][0])
+        if ok2 and det.get("Status") == "ENABLED":
+            out["ok"].append(f"GuardDuty 已启用（detector {r['DetectorIds'][0]}，发现推送频率 {det.get('FindingPublishingFrequency')}；SecLoop 不修改已有 detector）")
+        else:
+            out["warnings"].append(f"GuardDuty detector {r['DetectorIds'][0]} 未启用：不会产生 GuardDuty 发现（SecLoop 不修改已有 detector）")
+    else:
+        out["errors"].append(f"无法检查 GuardDuty：{str(r)[:200]}")
+
 # 5. Identity Center organization instance (cannot be enabled by CloudFormation: management-account console only)
 if src.get("idc_scan"):
     ok, r = aws("sso-admin", "list-instances")
     inst = (r.get("Instances") or []) if ok else []
     if not inst:
-        out["warnings"].append("没有 IAM Identity Center 实例：Identity Center 扫描器将跳过（组织实例需在组织管理账号的控制台启用）")
+        out["warnings"].append("没有 IAM Identity Center 实例：Identity Center 扫描器将跳过（组织实例在管理账号启用；部署在安全账号时，由管理账号运行 deploy/org-bootstrap.sh 把本账号注册为 Identity Center 委派管理员）")
     else:
         ok2, r2 = aws("sso-admin", "list-permission-sets", "--instance-arn", inst[0]["InstanceArn"], "--max-results", "1")
         if ok2:

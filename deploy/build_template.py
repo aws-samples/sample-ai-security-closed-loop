@@ -3,10 +3,50 @@
 """Generate the SecLoop CloudFormation template (JSON) from config.json.
 
 usage: python3 -I build_template.py <config.json> <code_bucket> <code_key> <out.json>
+       python3 -I build_template.py --boundary <out.json>   (permissions boundary stack)
 """
 import json
 import re
 import sys
+
+# ---------------------------------------------------------------- permissions boundary on every role of the main stack
+# Fixed list (independent of config). It lives in its own stack (<stack>-boundary), deployed only by deploy/deploy.sh with the
+# administrator's credentials: the console's CloudFormation service role may only create or change secloop-* roles that carry this
+# boundary and cannot edit it, so a console update can never produce a role beyond these actions. (A stack remembers the service role
+# of its last update, so keeping the boundary in the main stack would make later deploy.sh runs unable to change it.)
+BOUNDARY = "secloop-permissions-boundary"
+BOUNDARY_ACTIONS = [
+    "aidevops:CreateBacklogTask", "aidevops:GetBacklogTask", "aidevops:ListExecutions", "aidevops:ListJournalRecords",
+    "appconfig:GetLatestConfiguration", "appconfig:StartConfigurationSession", "cloudtrail:CreateTrail", "cloudtrail:DeleteTrail", "cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus", "cloudtrail:StartLogging",
+    "config:DescribeConfigurationRecorders", "config:DescribeDeliveryChannels", "config:PutConfigurationRecorder", "config:PutDeliveryChannel",
+    "config:StartConfigurationRecorder", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:UpdateItem",
+    "ec2:CreateSecurityGroup", "ec2:CreateSnapshot", "ec2:CreateTags", "ec2:DeleteTags", "ec2:DescribeInstances", "ec2:DescribeNetworkInterfaces",
+    "ec2:DescribeSecurityGroups", "ec2:ModifyNetworkInterfaceAttribute", "ec2:RevokeSecurityGroupEgress", "guardduty:ArchiveFindings", "guardduty:ListDetectors",
+    "iam:AttachGroupPolicy", "iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:CreateAccessKey", "iam:CreateServiceLinkedRole",
+    "iam:DeactivateMFADevice", "iam:DeleteAccessKey", "iam:DeleteLoginProfile", "iam:DeleteRolePolicy", "iam:DeleteUserPolicy",
+    "iam:DetachGroupPolicy", "iam:DetachRolePolicy", "iam:DetachUserPolicy", "iam:GetAccountAuthorizationDetails", "iam:GetLoginProfile",
+    "iam:GetPolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:GetUser", "iam:GetUserPolicy", "iam:ListAccessKeys", "iam:ListAttachedGroupPolicies",
+    "iam:ListAttachedRolePolicies", "iam:ListAttachedUserPolicies", "iam:ListMFADevices", "iam:ListPolicies", "iam:ListRolePolicies",
+    "iam:ListUserPolicies", "iam:ListVirtualMFADevices", "iam:PassRole", "iam:PutRolePolicy", "iam:PutUserPolicy", "iam:TagMFADevice",
+    "iam:TagPolicy", "iam:TagRole", "iam:TagUser", "iam:UntagRole", "iam:UntagUser", "iam:UpdateAccessKey", "identitystore:DescribeGroup",
+    "identitystore:DescribeUser", "identitystore:ListGroupMemberships", "kms:Decrypt", "kms:GenerateDataKey", "lambda:InvokeFunction",
+    "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "organizations:DescribeOrganization", "organizations:ListAWSServiceAccessForOrganization", "organizations:ListAccounts",
+    "s3:GetAccountPublicAccessBlock", "s3:GetBucketAcl", "s3:GetBucketLocation", "s3:GetBucketPolicy", "s3:GetBucketPolicyStatus",
+    "s3:GetBucketPublicAccessBlock", "s3:GetObject", "s3:ListBucket", "s3:PutBucketPolicy", "s3:PutObject", "securityhub:BatchEnableStandards",
+    "securityhub:BatchImportFindings", "securityhub:BatchUpdateFindings", "securityhub:GetEnabledStandards", "securityhub:GetFindings",
+    "ses:SendEmail", "sns:Publish", "ssm:GetAutomationExecution", "ssm:StartAutomationExecution", "sso:DescribePermissionSet",
+    "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListAccountsForProvisionedPermissionSet", "sso:ListInstances",
+    "sso:ListManagedPoliciesInPermissionSet", "sso:ListPermissionSets", "states:SendTaskFailure", "states:StartExecution", "sts:AssumeRole"]
+
+
+if sys.argv[1:2] == ["--boundary"]:   # usage: build_template.py --boundary <out.json>
+    json.dump({"AWSTemplateFormatVersion": "2010-09-09", "Description": "SecLoop permissions boundary (deployed by deploy/deploy.sh only)",
+               "Resources": {"Boundary": {"Type": "AWS::IAM::ManagedPolicy", "Properties": {"ManagedPolicyName": BOUNDARY,
+                   "Description": "SecLoop: permissions boundary for the roles of the SecLoop main stack",
+                   "PolicyDocument": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": BOUNDARY_ACTIONS, "Resource": "*"}]}}}},
+               "Outputs": {"BoundaryArn": {"Value": {"Ref": "Boundary"}}}}, open(sys.argv[2], "w"), indent=1)
+    print(f"boundary template -> {sys.argv[2]}")
+    sys.exit(0)
 
 cfg_path, CODE_BUCKET, CODE_KEY, OUT = sys.argv[1:5]
 CFG = json.load(open(cfg_path, encoding="utf-8"))
@@ -14,6 +54,7 @@ AG = CFG["analysis"]["agent"]
 POLL_S = int(AG.get("pollMinutes", 5)) * 60
 
 R, O = {}, {}
+BOUNDARY_ARN = {"Fn::Sub": f"arn:aws:iam::${{AWS::AccountId}}:policy/{BOUNDARY}"}
 sub = lambda s: {"Fn::Sub": s}          # noqa: E731
 ref = lambda n: {"Ref": n}               # noqa: E731
 att = lambda n, a: {"Fn::GetAtt": [n, a]}  # noqa: E731
@@ -43,6 +84,10 @@ R["ContainBackupBucket"] = {"Type": "AWS::S3::Bucket", "DeletionPolicy": "Retain
 # ---------------------------------------------------------------- prerequisites (created only when preflight found them missing; retained on stack deletion)
 R["SecurityHub"] = {"Type": "AWS::SecurityHub::Hub", "Condition": "DoEnableSecurityHub", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain",
                     "Properties": {"EnableDefaultStandards": False, "ControlFindingGenerator": "SECURITY_CONTROL", "AutoEnableControls": False}}
+# GuardDuty: only when the Region has no detector (an existing detector, e.g. managed by another team, is never changed).
+# No Features list: GuardDuty enables its default protection plans for a new detector.
+R["GuardDuty"] = {"Type": "AWS::GuardDuty::Detector", "Condition": "DoEnableGuardDuty", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain",
+                  "Properties": {"Enable": True, "FindingPublishingFrequency": (CFG["ingestion"]["params"].get("gd") or {}).get("publishingFrequency", "FIFTEEN_MINUTES")}}
 R["TrailBucket"] = {"Type": "AWS::S3::Bucket", "Condition": "DoCreateTrail", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain", "Properties": {
     "BucketName": sub("secloop-trail-${AWS::AccountId}-${AWS::Region}"), "VersioningConfiguration": {"Status": "Enabled"},
     "PublicAccessBlockConfiguration": {"BlockPublicAcls": True, "BlockPublicPolicy": True, "IgnorePublicAcls": True, "RestrictPublicBuckets": True},
@@ -80,13 +125,6 @@ R["ConfigBucketPolicy"] = {"Type": "AWS::S3::BucketPolicy", "Condition": "DoCrea
          "Condition": {"StringEquals": {"s3:x-amz-acl": "bucket-owner-full-control", "AWS:SourceAccount": ref("AWS::AccountId")}}},
         {"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": [att("ConfigBucket", "Arn"), sub("${ConfigBucket.Arn}/*")],
          "Condition": {"Bool": {"aws:SecureTransport": "false"}}}]}}}
-R["ConfigRecorder"] = {"Type": "AWS::Config::ConfigurationRecorder", "Condition": "DoCreateConfigRecorder", "DeletionPolicy": "Retain", "Properties": {
-    "Name": "secloop-config", "RoleARN": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"),
-    "RecordingGroup": {"AllSupported": False, "IncludeGlobalResourceTypes": False,
-                       "ResourceTypes": ["AWS::IAM::User", "AWS::IAM::Role", "AWS::IAM::Group", "AWS::IAM::Policy"],
-                       "RecordingStrategy": {"UseOnly": "INCLUSION_BY_RESOURCE_TYPES"}}}}
-R["ConfigDelivery"] = {"Type": "AWS::Config::DeliveryChannel", "Condition": "DoCreateConfigRecorder", "DeletionPolicy": "Retain", "DependsOn": ["ConfigBucketPolicy", "ConfigRecorder"],
-                       "Properties": {"Name": "secloop-config", "S3BucketName": ref("ConfigBucket")}}
 # custom resource for prerequisites CloudFormation cannot express: Config service-linked role, FSBP standard, start the recorder
 PREREQ_CODE = """
 import json, time, urllib.request, boto3
@@ -97,23 +135,40 @@ def send(e, status, reason=""):
     if not url.startswith("https://"):
         raise ValueError("ResponseURL must be https")
     urllib.request.urlopen(urllib.request.Request(url, data=body, method="PUT", headers={"Content-Type": ""}), timeout=20)  # nosec B310 - https only
+def retry(f, tries=12, wait=5):
+    # a new service-linked role takes a few seconds to be usable by AWS Config
+    for i in range(tries):
+        try:
+            return f()
+        except Exception as x:
+            if i == tries - 1 or "InsufficientDeliveryPolicy" in str(x) or "AccessDenied" in type(x).__name__:
+                raise
+            time.sleep(wait)
+def recorder(p):
+    cfg = boto3.client("config")
+    if not cfg.describe_configuration_recorders()["ConfigurationRecorders"]:
+        try:
+            boto3.client("iam").create_service_linked_role(AWSServiceName="config.amazonaws.com")
+        except Exception as x:
+            if "has been taken" not in str(x) and "already exists" not in str(x).lower():
+                raise
+        retry(lambda: cfg.put_configuration_recorder(ConfigurationRecorder={"name": p["RecorderName"], "roleARN": p["RecorderRole"], "recordingGroup": {
+            "allSupported": False, "includeGlobalResourceTypes": False,
+            "resourceTypes": ["AWS::IAM::User", "AWS::IAM::Role", "AWS::IAM::Group", "AWS::IAM::Policy"]}}))
+    if not cfg.describe_delivery_channels()["DeliveryChannels"]:
+        retry(lambda: cfg.put_delivery_channel(DeliveryChannel={"name": p["RecorderName"], "s3BucketName": p["Bucket"]}))
 def handler(e, ctx):
     try:
         p = e["ResourceProperties"]
         if e["RequestType"] in ("Create", "Update"):          # Delete: keep everything (same as the other prerequisites)
-            if p.get("Action") == "config-slr":
-                try:
-                    boto3.client("iam").create_service_linked_role(AWSServiceName="config.amazonaws.com")
-                    time.sleep(10)                                # let IAM propagate before the recorder uses it
-                except Exception as x:
-                    if "has been taken" not in str(x) and "already exists" not in str(x).lower():
-                        raise
+            if p.get("CreateRecorder") == "true":
+                recorder(p)
             if p.get("EnableFsbp") == "true":
                 sh = boto3.client("securityhub")
                 if not sh.get_enabled_standards().get("StandardsSubscriptions"):
                     sh.batch_enable_standards(StandardsSubscriptionRequests=[{"StandardsArn": p["FsbpArn"]}])
             if p.get("StartRecorder") == "true":
-                boto3.client("config").start_configuration_recorder(ConfigurationRecorderName=p["RecorderName"])
+                retry(lambda: boto3.client("config").start_configuration_recorder(ConfigurationRecorderName=p["RecorderName"]))
         send(e, "SUCCESS")
     except Exception as x:
         send(e, "FAILED", str(x)[:300])
@@ -124,27 +179,35 @@ R["PrereqRole"] = {"Type": "AWS::IAM::Role", "Condition": "DoPrereqHelper", "Pro
     "Policies": [{"PolicyName": "prereq", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["securityhub:GetEnabledStandards", "securityhub:BatchEnableStandards"],
          "Resource": sub("arn:aws:securityhub:${AWS::Region}:${AWS::AccountId}:hub/default")},
-        {"Effect": "Allow", "Action": "config:StartConfigurationRecorder",   # only the recorder this stack creates
+        {"Effect": "Allow", "Action": ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"],   # only the recorder this stack creates
          "Resource": sub("arn:aws:config:${AWS::Region}:${AWS::AccountId}:configuration-recorder/secloop-config/*")},
-        {"Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/*")}]}}]}}
+        {"Effect": "Allow", "Action": "config:DescribeConfigurationRecorders", "Resource": sub("arn:aws:config:${AWS::Region}:${AWS::AccountId}:configuration-recorder/*")},
+        # delivery-channel actions have no resource type in IAM; the code only creates the channel when the account has none
+        {"Effect": "Allow", "Action": ["config:PutDeliveryChannel", "config:DescribeDeliveryChannels"], "Resource": "*"},
+        {"Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/*"),
+         "Condition": {"StringEquals": {"iam:AWSServiceName": "config.amazonaws.com"}}},
+        {"Effect": "Allow", "Action": "iam:PassRole", "Resource": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/*")}]}}]}}
 R["PrereqFn"] = {"Type": "AWS::Lambda::Function", "Condition": "DoPrereqHelper", "Properties": {"FunctionName": "secloop-prereq-setup", "Runtime": "python3.13",
     "Handler": "index.handler", "Timeout": 120, "Role": att("PrereqRole", "Arn"), "Code": {"ZipFile": PREREQ_CODE}}}
-R["ConfigSlr"] = {"Type": "Custom::SecLoopPrereq", "Condition": "DoCreateConfigRecorder", "Properties": {"ServiceToken": att("PrereqFn", "Arn"), "Action": "config-slr"}}
-R["ConfigRecorder"]["DependsOn"] = ["ConfigSlr"]
-# runs after the hub (if created) and the delivery channel (if created): Fn::If references give the ordering only when they exist
+# runs after the hub (if created) and the Config bucket policy (if created): Fn::If references give the ordering only when they exist.
+# The Config recorder is created here rather than with AWS::Config::ConfigurationRecorder, whose handler can fail to stabilize in new accounts.
 R["PrereqSetup"] = {"Type": "Custom::SecLoopPrereq", "Condition": "DoPrereqHelper", "Properties": {"ServiceToken": att("PrereqFn", "Arn"),
     "EnableFsbp": ref("EnableFsbp"), "FsbpArn": sub("arn:aws:securityhub:${AWS::Region}::standards/aws-foundational-security-best-practices/v/1.0.0"),
-    "StartRecorder": ref("CreateConfigRecorder"), "RecorderName": "secloop-config",
-    "Hub": {"Fn::If": ["DoEnableSecurityHub", ref("SecurityHub"), "existing"]},
-    "Delivery": {"Fn::If": ["DoCreateConfigRecorder", ref("ConfigDelivery"), "none"]}}}
+    "CreateRecorder": ref("CreateConfigRecorder"), "StartRecorder": ref("CreateConfigRecorder"), "RecorderName": "secloop-config",
+    "RecorderRole": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"),
+    "Bucket": {"Fn::If": ["DoCreateConfigRecorder", ref("ConfigBucket"), "none"]},
+    "BucketPolicy": {"Fn::If": ["DoCreateConfigRecorder", ref("ConfigBucketPolicy"), "none"]},
+    "Hub": {"Fn::If": ["DoEnableSecurityHub", ref("SecurityHub"), "existing"]}}}
 # sliding-window counters for counting rules (e.g. bulk CreateUser); items expire by TTL
 R["CountersTable"] = {"Type": "AWS::DynamoDB::Table", "Properties": {"TableName": "secloop-counters", "BillingMode": "PAY_PER_REQUEST",
     "AttributeDefinitions": [{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
     "KeySchema": [{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
     "TimeToLiveSpecification": {"AttributeName": "ttl", "Enabled": True}, "SSESpecification": {"SSEEnabled": True}}}
 R["IncidentsTable"] = {"Type": "AWS::DynamoDB::Table", "Properties": {"TableName": "secloop-incidents", "BillingMode": "PAY_PER_REQUEST",
-    "AttributeDefinitions": [{"AttributeName": "incident_key", "AttributeType": "S"}],
+    "AttributeDefinitions": [{"AttributeName": "incident_key", "AttributeType": "S"}, {"AttributeName": "principal_key", "AttributeType": "S"}],
     "KeySchema": [{"AttributeName": "incident_key", "KeyType": "HASH"}],
+    "GlobalSecondaryIndexes": [{"IndexName": "principal", "KeySchema": [{"AttributeName": "principal_key", "KeyType": "HASH"}],
+                                "Projection": {"ProjectionType": "INCLUDE", "NonKeyAttributes": ["status", "rule", "priority", "last_seen", "title", "source", "corr"]}}],
     "PointInTimeRecoverySpecification": {"PointInTimeRecoveryEnabled": True}, "SSESpecification": {"SSEEnabled": True}}}
 
 # ---------------------------------------------------------------- alert topics + verification sink
@@ -193,7 +256,10 @@ R["CollectorRole"] = role("collector", "lambda.amazonaws.com", [APPCFG, AUDIT,
     {"Effect": "Allow", "Action": ["sso:ListInstances", "sso:ListPermissionSets", "sso:DescribePermissionSet", "sso:ListAccountAssignments",
                                    "sso:ListManagedPoliciesInPermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountsForProvisionedPermissionSet",
                                    "identitystore:DescribeUser", "identitystore:DescribeGroup", "identitystore:ListGroupMemberships"], "Resource": "*"},
-    {"Effect": "Allow", "Action": ["iam:GetAccountAuthorizationDetails", "iam:ListAccessKeys", "iam:GetLoginProfile"], "Resource": "*"}])
+    {"Effect": "Allow", "Action": ["iam:GetAccountAuthorizationDetails", "iam:ListAccessKeys", "iam:GetLoginProfile"], "Resource": "*"},
+    # public exposure scan: security groups and the network interfaces using them (read-only, no resource type in IAM)
+    {"Effect": "Allow", "Action": ["ec2:DescribeSecurityGroups", "ec2:DescribeNetworkInterfaces"], "Resource": "*"},
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{CODE_BUCKET}/exposure/*"}])
 # SES: send only from the configured sender address (identity ARN of the address or of its domain)
 SES_FROM = CFG["notify"].get("ses", {}).get("from", "")
 # configuration-set/*: an identity may have a default configuration set, which SendEmail also authorizes against
@@ -203,6 +269,9 @@ SES = [{"Effect": "Allow", "Action": ["ses:SendEmail"], "Resource": [sub("arn:aw
 R["PipelineRole"] = role("pipeline", "lambda.amazonaws.com", [APPCFG, AUDIT, *SES,
     {"Effect": "Allow", "Action": ["securityhub:BatchUpdateFindings", "securityhub:GetFindings", "securityhub:BatchImportFindings"], "Resource": [SH_HUB, SH_PRODUCT]},
     {"Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan"], "Resource": att("IncidentsTable", "Arn")},
+    {"Effect": "Allow", "Action": ["dynamodb:Query"], "Resource": sub("${IncidentsTable.Arn}/index/principal")},
+    {"Effect": "Allow", "Action": ["guardduty:ArchiveFindings"], "Resource": sub("arn:aws:guardduty:${AWS::Region}:${AWS::AccountId}:detector/*")},
+    {"Effect": "Allow", "Action": ["guardduty:ListDetectors", "ec2:DescribeInstances"], "Resource": "*"},   # read-only, no resource type in IAM
     {"Effect": "Allow", "Action": ["sns:Publish"], "Resource": TOPIC_ARNS},
     {"Effect": "Allow", "Action": ["kms:GenerateDataKey", "kms:Decrypt"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": sub("sns.${AWS::Region}.amazonaws.com")}}},
     {"Effect": "Allow", "Action": ["states:SendTaskFailure"], "Resource": "*"},   # task-token action: no resource type in IAM
@@ -237,6 +306,20 @@ R["AutomationRole"] = {"Type": "AWS::IAM::Role", "Properties": {"RoleName": "sec
             "iam:ListAccessKeys", "iam:ListMFADevices", "iam:ListVirtualMFADevices", "iam:GetLoginProfile", "iam:GetPolicy", "iam:GetRolePolicy",
             "iam:ListPolicies", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "organizations:ListAccounts", "sso:ListInstances",
             "s3:GetAccountPublicAccessBlock"], "Resource": "*"},
+        {"Sid": "Ec2Read", "Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeSecurityGroups", "ec2:DescribeNetworkInterfaces"],
+         "Resource": "*"},   # Describe* actions have no resource type in IAM
+        {"Sid": "Ec2IsolationGroup", "Effect": "Allow", "Action": ["ec2:CreateSecurityGroup"],
+         "Resource": [sub("arn:aws:ec2:*:${AWS::AccountId}:vpc/*"), sub("arn:aws:ec2:*:${AWS::AccountId}:security-group/*")]},
+        {"Sid": "Ec2IsolationEgress", "Effect": "Allow", "Action": ["ec2:RevokeSecurityGroupEgress"],
+         "Resource": sub("arn:aws:ec2:*:${AWS::AccountId}:security-group/*"), "Condition": {"StringEquals": {"aws:ResourceTag/secloop": "isolation"}}},
+        {"Sid": "Ec2SwapGroups", "Effect": "Allow", "Action": ["ec2:ModifyNetworkInterfaceAttribute"],
+         "Resource": [sub("arn:aws:ec2:*:${AWS::AccountId}:network-interface/*"), sub("arn:aws:ec2:*:${AWS::AccountId}:security-group/*")]},
+        {"Sid": "Ec2Tags", "Effect": "Allow", "Action": ["ec2:CreateTags", "ec2:DeleteTags"],
+         "Resource": [sub(f"arn:aws:ec2:*:${{AWS::AccountId}}:{t}/*") for t in ("instance", "network-interface", "security-group")]
+                     + ["arn:aws:ec2:*::snapshot/*"],   # snapshot ARNs carry no account
+         "Condition": {"ForAllValues:StringLike": {"aws:TagKeys": ["secloop", "secloop:*"]}}},
+        {"Sid": "Ec2ForensicSnapshot", "Effect": "Allow", "Action": ["ec2:CreateSnapshot"],
+         "Resource": [sub("arn:aws:ec2:*:${AWS::AccountId}:volume/*"), "arn:aws:ec2:*::snapshot/*"]},
         {"Sid": "ContainBackupBucket", "Effect": "Allow", "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:GetBucketPublicAccessBlock",
             "s3:GetBucketPolicyStatus", "s3:GetBucketAcl", "s3:GetObject", "s3:PutObject", "s3:GetBucketPolicy", "s3:PutBucketPolicy"],
          "Resource": [att("ContainBackupBucket", "Arn"), sub("${ContainBackupBucket.Arn}/*")]}]}}]}}   # AWSSupport-ContainIAMPrincipal does not call Secrets Manager
@@ -253,9 +336,11 @@ R["RemediationRole"] = role("remediation", "lambda.amazonaws.com", [APPCFG, AUDI
 ENV = {"ACCOUNT_ID": ref("AWS::AccountId"), "AUDIT_BUCKET": ref("AuditBucket"), "AUDIT_PREFIX": CFG["audit"].get("prefix", "ai-security-loop/"),
        "INCIDENTS_TABLE": ref("IncidentsTable"), "APPCONFIG_APP": ref("AppConfigApp"), "APPCONFIG_ENV": ref("AppConfigEnv"),
        "APPCONFIG_PROFILE": ref("AppConfigProfile"), "AUTOMATION_ROLE_ARN": att("AutomationRole", "Arn"), "CONTAIN_BACKUP_BUCKET": ref("ContainBackupBucket"), "COUNTERS_TABLE": ref("CountersTable"),
+       "ARTIFACTS_BUCKET": CODE_BUCKET,
        **{f"TOPIC_{k}": ref(f"Topic{k}") for k in TOPICS}}
 FUNCS = {  # logical name: (handler, role, timeout)
     "CtCollector": ("ct_collector", "CollectorRole", 60), "IdcScanner": ("idc_scanner", "CollectorRole", 300), "IamScanner": ("iam_scanner", "CollectorRole", 900), "ReportLeak": ("report_leak", "CollectorRole", 30),
+    "ExposureScanner": ("exposure_scanner", "CollectorRole", 900),
     "Triage": ("triage", "PipelineRole", 60), "Notify": ("notify", "PipelineRole", 30), "Digest": ("digest", "PipelineRole", 60),
     "AgentStart": ("agent_start", "AgentFnRole", 60), "AgentPoll": ("agent_poll", "AgentFnRole", 120),
     "ApprovalRequest": ("approval_request", "PipelineRole", 30), "ApprovalRecord": ("approval_record", "PipelineRole", 30),
@@ -304,6 +389,74 @@ R["RunbookEnableKey"] = runbook("SecLoop-EnableAccessKey", "SecLoop rollback: re
     {"UserName": {"type": "String"}, "AccessKeyId": {"type": "String"}}, [
     {"name": "activate", "action": "aws:executeAwsApi", "isEnd": True, "inputs": {"Service": "iam", "Api": "UpdateAccessKey",
      "UserName": "{{ UserName }}", "AccessKeyId": "{{ AccessKeyId }}", "Status": "Active"}}])
+ISOLATE_EC2 = """
+import json
+def handler(events, context):
+    ec2 = __import__("boto3").client("ec2")
+    iid = events["InstanceId"]
+    inst = ec2.describe_instances(InstanceIds=[iid])["Reservations"][0]["Instances"][0]
+    vpc = inst["VpcId"]
+    sgs = ec2.describe_security_groups(Filters=[{"Name": "vpc-id", "Values": [vpc]}, {"Name": "group-name", "Values": ["secloop-isolation"]}])["SecurityGroups"]
+    if sgs:
+        iso = sgs[0]["GroupId"]
+    else:   # no ingress (default) and no egress (default egress rule revoked)
+        iso = ec2.create_security_group(GroupName="secloop-isolation", Description="SecLoop: isolation, no inbound or outbound traffic", VpcId=vpc,
+                                        TagSpecifications=[{"ResourceType": "security-group", "Tags": [{"Key": "secloop", "Value": "isolation"}]}])["GroupId"]
+        ec2.revoke_security_group_egress(GroupId=iso, IpPermissions=[{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}])
+    changed = []
+    for eni in inst["NetworkInterfaces"]:
+        cur = [g["GroupId"] for g in eni["Groups"]]
+        if cur == [iso]:
+            continue
+        # remember the original groups on the interface (rollback: SecLoop-RestoreEC2SecurityGroups)
+        ec2.create_tags(Resources=[eni["NetworkInterfaceId"]], Tags=[{"Key": "secloop:original-sgs", "Value": ",".join(cur)[:256]}])
+        ec2.modify_network_interface_attribute(NetworkInterfaceId=eni["NetworkInterfaceId"], Groups=[iso])
+        changed.append(eni["NetworkInterfaceId"])
+    ec2.create_tags(Resources=[iid], Tags=[{"Key": "secloop", "Value": "isolated"}])
+    snaps, errors = [], []
+    if str(events.get("Snapshot", "true")).lower() == "true":   # evidence: point-in-time copy of every EBS volume
+        for m in inst.get("BlockDeviceMappings", []):
+            v = (m.get("Ebs") or {}).get("VolumeId")
+            if not v:
+                continue
+            try:   # the instance is already isolated: a failed snapshot is reported, not fatal
+                snaps.append(ec2.create_snapshot(VolumeId=v, Description=f"SecLoop forensic snapshot of {iid}",
+                                                 TagSpecifications=[{"ResourceType": "snapshot", "Tags": [{"Key": "secloop", "Value": "forensic"},
+                                                                                                          {"Key": "secloop:instance", "Value": iid}]}])["SnapshotId"])
+            except Exception as x:
+                errors.append(f"{v}: {str(x)[:200]}")
+    return {"IsolationGroup": iso, "Interfaces": changed, "Snapshots": snaps, "SnapshotErrors": errors}
+"""
+RESTORE_EC2 = """
+def handler(events, context):
+    ec2 = __import__("boto3").client("ec2")
+    iid = events["InstanceId"]
+    inst = ec2.describe_instances(InstanceIds=[iid])["Reservations"][0]["Instances"][0]
+    restored = []
+    ids = [e["NetworkInterfaceId"] for e in inst["NetworkInterfaces"]]
+    # DescribeInstances does not return interface tags: read them from DescribeNetworkInterfaces
+    for eni in ec2.describe_network_interfaces(NetworkInterfaceIds=ids)["NetworkInterfaces"] if ids else []:
+        tags = {t["Key"]: t["Value"] for t in eni.get("TagSet", [])}
+        orig = [g for g in tags.get("secloop:original-sgs", "").split(",") if g]
+        if orig:
+            ec2.modify_network_interface_attribute(NetworkInterfaceId=eni["NetworkInterfaceId"], Groups=orig)
+            ec2.delete_tags(Resources=[eni["NetworkInterfaceId"]], Tags=[{"Key": "secloop:original-sgs"}])
+            restored.append(eni["NetworkInterfaceId"])
+    ec2.delete_tags(Resources=[iid], Tags=[{"Key": "secloop", "Value": "isolated"}])
+    return {"Interfaces": restored}
+"""
+EC2_PARAMS = {"InstanceId": {"type": "String", "allowedPattern": "^i-[0-9a-f]{8,17}$"}}
+R["RunbookIsolateEc2"] = runbook("SecLoop-IsolateEC2Instance",
+    "SecLoop: isolate an EC2 instance - replace the security groups of every network interface with a no-traffic group (originals kept in a tag) "
+    "and snapshot its EBS volumes. Already established connections tracked by the old groups may continue until they close.",
+    {**EC2_PARAMS, "Snapshot": {"type": "String", "default": "true", "allowedValues": ["true", "false"]}}, [
+    {"name": "isolate", "action": "aws:executeScript", "isEnd": True, "inputs": {"Runtime": "python3.11", "Handler": "handler", "Script": ISOLATE_EC2,
+     "InputPayload": {"InstanceId": "{{ InstanceId }}", "Snapshot": "{{ Snapshot }}"}}, "outputs": [
+        {"Name": "IsolationGroup", "Selector": "$.Payload.IsolationGroup", "Type": "String"}]}])
+R["RunbookRestoreEc2"] = runbook("SecLoop-RestoreEC2SecurityGroups", "SecLoop rollback: give an isolated EC2 instance its original security groups back",
+    EC2_PARAMS, [
+    {"name": "restore", "action": "aws:executeScript", "isEnd": True, "inputs": {"Runtime": "python3.11", "Handler": "handler", "Script": RESTORE_EC2,
+     "InputPayload": {"InstanceId": "{{ InstanceId }}"}}}])
 R["RunbookTrail"] = runbook("SecLoop-RestoreCloudTrail", "SecLoop: restart logging on a CloudTrail trail", {"TrailName": {"type": "String"}}, [
     {"name": "startLogging", "action": "aws:executeAwsApi", "isEnd": True, "inputs": {"Service": "cloudtrail", "Api": "StartLogging", "Name": "{{ TrailName }}"}}])
 
@@ -392,6 +545,7 @@ PATTERNS = {
     "trail_tamper": {"source": ["aws.cloudtrail"], "detail-type": [CT], "detail": {"eventName": ["StopLogging", "DeleteTrail", "UpdateTrail", "PutEventSelectors"]}},
     "detector_disable": {"source": ["aws.guardduty", "aws.securityhub", "aws.config", "aws.access-analyzer"], "detail-type": [CT],
                          "detail": {"eventName": ["DeleteDetector", "DisableSecurityHub", "StopConfigurationRecorder", "DeleteAnalyzer"]}},
+    "sg_open_world": {"source": ["aws.ec2"], "detail-type": [CT], "detail": {"eventName": ["AuthorizeSecurityGroupIngress", "ModifySecurityGroupRules"]}},
 }
 for rid, pat in PATTERNS.items():
     on = CFG["ingestion"]["sources"].get("ct_detect") and CFG["ingestion"]["ctRules"].get(rid, {}).get("on")
@@ -418,12 +572,18 @@ R["FindingsAccessAnalyzer"] = {"Type": "AWS::Events::Rule", "Properties": {"Name
     "State": "ENABLED" if (CFG["ingestion"]["sources"].get("aa_ext") or CFG["ingestion"]["sources"].get("aa_unused")) else "DISABLED",
     "EventPattern": {**FINDINGS, "detail": {"findings": {"ProductName": ["IAM Access Analyzer"], "RecordState": ["ACTIVE"], "Workflow": {"Status": ["NEW"]}}}},
     "Targets": [{"Id": "pipeline", "Arn": ref("Pipeline"), "RoleArn": att("EventsToStatesRole", "Arn")}]}}
+R["FindingsGuardDuty"] = {"Type": "AWS::Events::Rule", "Properties": {"Name": "secloop-findings-guardduty",
+    "State": "ENABLED" if CFG["ingestion"]["sources"].get("gd") else "DISABLED",
+    "EventPattern": {**FINDINGS, "detail": {"findings": {"ProductName": ["GuardDuty"], "RecordState": ["ACTIVE"], "Workflow": {"Status": ["NEW"]}}}},
+    "Targets": [{"Id": "pipeline", "Arn": ref("Pipeline"), "RoleArn": att("EventsToStatesRole", "Arn")}]}}
 # findings resolved / suppressed / archived outside the pipeline -> close incident (our own RESOLVED updates are no-ops: incident already closed)
 R["FindingsResolved"] = {"Type": "AWS::Events::Rule", "Properties": {"Name": "secloop-findings-resolved", "State": "ENABLED",
     "EventPattern": {**FINDINGS, "detail": {"findings": {"$or": [
         {"GeneratorId": [{"prefix": "secloop/"}], "Workflow": {"Status": ["RESOLVED", "SUPPRESSED"]}},
         {"ProductName": ["IAM Access Analyzer"], "Workflow": {"Status": ["RESOLVED", "SUPPRESSED"]}},
         {"ProductName": ["IAM Access Analyzer"], "RecordState": ["ARCHIVED"]},
+        {"ProductName": ["GuardDuty"], "Workflow": {"Status": ["RESOLVED", "SUPPRESSED"]}},
+        {"ProductName": ["GuardDuty"], "RecordState": ["ARCHIVED"]},   # archived in GuardDuty (by a person or a suppression rule)
         {"Compliance": {"SecurityControlId": [{"prefix": "IAM."}], "Status": ["PASSED"]}},
         {"Compliance": {"SecurityControlId": [{"prefix": "IAM."}]}, "Workflow": {"Status": ["RESOLVED", "SUPPRESSED"]}}]}}},
     "Targets": [{"Id": "sync", "Arn": att("SyncStatus", "Arn")}]}}
@@ -472,11 +632,57 @@ def handler(e, ctx):
         send(e, "FAILED", pid, str(x)[:300])
 """
 
-# ---------------------------------------------------------------- organization mode (deployed in the management account)
+ORG_TRAIL_CODE = """
+import json, time, urllib.request, boto3
+def send(e, status, pid, reason=""):
+    body = json.dumps({"Status": status, "Reason": reason or "ok", "PhysicalResourceId": pid, "StackId": e["StackId"],
+                       "RequestId": e["RequestId"], "LogicalResourceId": e["LogicalResourceId"], "Data": {}}).encode()
+    url = e["ResponseURL"]
+    if not url.startswith("https://"):
+        raise ValueError("ResponseURL must be https")
+    urllib.request.urlopen(urllib.request.Request(url, data=body, method="PUT", headers={"Content-Type": ""}), timeout=20)  # nosec B310 - https only
+def handler(e, ctx):
+    ct, pid = boto3.client("cloudtrail"), e.get("PhysicalResourceId", "none")
+    try:
+        p = e["ResourceProperties"]
+        if e["RequestType"] == "Create":
+            for i in range(12):   # the bucket policy can take a moment to apply
+                try:
+                    arn = ct.create_trail(Name=p["Name"], S3BucketName=p["Bucket"], IsMultiRegionTrail=True, IsOrganizationTrail=True,
+                                          IncludeGlobalServiceEvents=True, EnableLogFileValidation=True)["TrailARN"]
+                    break
+                except Exception as x:
+                    if "InsufficientS3BucketPolicy" not in type(x).__name__ or i == 11:
+                        raise
+                    time.sleep(5)
+            pid = arn                                   # from here on a rollback deletes the trail
+            ct.start_logging(Name=arn)
+        elif e["RequestType"] == "Delete" and pid.startswith("arn:aws:cloudtrail:"):
+            try:
+                ct.delete_trail(Name=pid)
+            except Exception as x:
+                if "TrailNotFound" not in type(x).__name__:
+                    raise
+        send(e, "SUCCESS", pid)
+    except Exception as x:
+        send(e, "FAILED", pid, str(x)[:300])
+"""
+
+# ---------------------------------------------------------------- organization mode (management account, or a delegated security account)
 ORG = CFG.get("organization") or {}
 if ORG.get("enabled"):
     ORG_ID, ROOT_ID = ORG["orgId"], ORG["rootId"]
     MEMBER_ROLE = "secloop-org-member"
+    # deployment model: "delegated" = SecLoop runs in a dedicated security account that the management account registered as
+    # delegated administrator (recommended); "management" = SecLoop runs in the organization management account
+    DELEGATED = ORG.get("deployment", "management") == "delegated"
+    MGMT = str(ORG.get("managementAccount") or "")
+    if DELEGATED and not re.fullmatch(r"\d{12}", MGMT):
+        sys.exit("organization.managementAccount is required for the delegated deployment model")
+    SELECTED = ORG.get("scope", "all") == "selected"
+    SCOPE = sorted({str(a) for a in ORG.get("accounts") or [] if re.fullmatch(r"\d{12}", str(a))})
+    if SELECTED and len(SCOPE) != len(ORG.get("accounts") or []):
+        sys.exit("organization.accounts must be 12-digit account IDs")
     # central bus: member accounts forward their CloudTrail management events here (only principals of this organization)
     R["OrgBus"] = {"Type": "AWS::Events::EventBus", "Properties": {"Name": "secloop-org"}}
     R["OrgBusPolicy"] = {"Type": "AWS::Events::EventBusPolicy", "Properties": {"EventBusName": ref("OrgBus"), "StatementId": "organization-put-events",
@@ -500,25 +706,57 @@ if ORG.get("enabled"):
             "AnalyzerConfiguration": {"UnusedAccessConfiguration": {"UnusedAccessAge": int(CFG["ingestion"]["params"].get("aa_unused", {}).get("unusedAccessAge", 90))}}}}
     # organization trail: member accounts need a trail for CloudTrail events to reach EventBridge; only created when none exists
     if ORG.get("createOrgTrail"):
+        # the bucket is retained when organization mode is turned off (audit logs): turning it on again reuses it
+        if ORG.get("orgTrailBucketExists"):
+            TB_NAME, TB_ARN = sub("secloop-org-trail-${AWS::AccountId}-${AWS::Region}"), sub("arn:aws:s3:::secloop-org-trail-${AWS::AccountId}-${AWS::Region}")
+        else:
+            TB_NAME, TB_ARN = ref("OrgTrailBucket"), att("OrgTrailBucket", "Arn")
         R["OrgTrailBucket"] = {"Type": "AWS::S3::Bucket", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain", "Properties": {
             "BucketName": sub("secloop-org-trail-${AWS::AccountId}-${AWS::Region}"), "VersioningConfiguration": {"Status": "Enabled"},
             "PublicAccessBlockConfiguration": {"BlockPublicAcls": True, "BlockPublicPolicy": True, "IgnorePublicAcls": True, "RestrictPublicBuckets": True},
             "BucketEncryption": {"ServerSideEncryptionConfiguration": [{"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]},
             "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]}}}
-        trail_arn = sub("arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/secloop-org-trail")
-        R["OrgTrailBucketPolicy"] = {"Type": "AWS::S3::BucketPolicy", "DeletionPolicy": "Retain", "Properties": {"Bucket": ref("OrgTrailBucket"), "PolicyDocument": {
+        if ORG.get("orgTrailBucketExists"):
+            del R["OrgTrailBucket"]
+        # an organization trail created by a delegated administrator is owned by the management account
+        trail_arn = (f"arn:aws:cloudtrail:${{AWS::Region}}:{MGMT}:trail/secloop-org-trail" if DELEGATED
+                     else "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/secloop-org-trail")
+        trail_arn = sub(trail_arn)
+        R["OrgTrailBucketPolicy"] = {"Type": "AWS::S3::BucketPolicy", "DeletionPolicy": "Retain", "Properties": {"Bucket": TB_NAME, "PolicyDocument": {
             "Version": "2012-10-17", "Statement": [
-                {"Sid": "AclCheck", "Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"}, "Action": "s3:GetBucketAcl", "Resource": att("OrgTrailBucket", "Arn"),
+                {"Sid": "AclCheck", "Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"}, "Action": "s3:GetBucketAcl", "Resource": TB_ARN,
                  "Condition": {"StringEquals": {"aws:SourceArn": trail_arn}}},
                 {"Sid": "WriteAccount", "Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"}, "Action": "s3:PutObject",
-                 "Resource": sub("${OrgTrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"), "Condition": {"StringEquals": {"aws:SourceArn": trail_arn}}},
+                 "Resource": {"Fn::Join": ["", [TB_ARN, "/AWSLogs/", MGMT if DELEGATED else {"Ref": "AWS::AccountId"}, "/*"]]},
+                 "Condition": {"StringEquals": {"aws:SourceArn": trail_arn}}},
                 {"Sid": "WriteOrganization", "Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"}, "Action": "s3:PutObject",
-                 "Resource": sub("${OrgTrailBucket.Arn}/AWSLogs/" + ORG_ID + "/*"), "Condition": {"StringEquals": {"aws:SourceArn": trail_arn}}},
-                {"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": [att("OrgTrailBucket", "Arn"), sub("${OrgTrailBucket.Arn}/*")],
+                 "Resource": {"Fn::Join": ["", [TB_ARN, "/AWSLogs/" + ORG_ID + "/*"]]}, "Condition": {"StringEquals": {"aws:SourceArn": trail_arn}}},
+                {"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": [TB_ARN, {"Fn::Join": ["", [TB_ARN, "/*"]]}],
                  "Condition": {"Bool": {"aws:SecureTransport": "false"}}}]}}}
-        R["OrgTrail"] = {"Type": "AWS::CloudTrail::Trail", "DependsOn": ["OrgTrailBucketPolicy"], "DeletionPolicy": "Delete",
-                         "Properties": {"TrailName": "secloop-org-trail", "S3BucketName": ref("OrgTrailBucket"), "IsLogging": True, "IsMultiRegionTrail": True,
-                                        "IsOrganizationTrail": True, "IncludeGlobalServiceEvents": True, "EnableLogFileValidation": True}}
+        if ORG.get("orgTrailBucketPolicyExists"):   # retained with the bucket (same statements): keep it instead of creating a second one
+            del R["OrgTrailBucketPolicy"]
+        TRAIL_DEPS = ["OrgTrailBucketPolicy"] if "OrgTrailBucketPolicy" in R else []
+        if not DELEGATED:
+            R["OrgTrail"] = {"Type": "AWS::CloudTrail::Trail", "DependsOn": TRAIL_DEPS, "DeletionPolicy": "Delete",
+                             "Properties": {"TrailName": "secloop-org-trail", "S3BucketName": TB_NAME, "IsLogging": True, "IsMultiRegionTrail": True,
+                                            "IsOrganizationTrail": True, "IncludeGlobalServiceEvents": True, "EnableLogFileValidation": True}}
+        else:
+            # a delegated administrator creates the organization trail through the CloudTrail API; the trail then belongs to the
+            # management account, which AWS::CloudTrail::Trail cannot read back from this account -> custom resource keyed by the trail ARN
+            R["OrgTrailRole"] = {"Type": "AWS::IAM::Role", "Properties": {"RoleName": "secloop-org-trail-setup",
+                "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]},
+                "ManagedPolicyArns": ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"],
+                "Policies": [{"PolicyName": "org-trail", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
+                    {"Effect": "Allow", "Action": ["cloudtrail:CreateTrail", "cloudtrail:StartLogging", "cloudtrail:DeleteTrail", "cloudtrail:GetTrailStatus"],
+                     "Resource": sub(f"arn:aws:cloudtrail:${{AWS::Region}}:{MGMT}:trail/secloop-org-trail")},
+                    {"Effect": "Allow", "Action": ["cloudtrail:DescribeTrails", "organizations:DescribeOrganization", "organizations:ListAWSServiceAccessForOrganization"],
+                     "Resource": "*"},   # read-only; no resource type in IAM
+                    {"Effect": "Allow", "Action": ["iam:GetRole", "iam:CreateServiceLinkedRole"],
+                     "Resource": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/cloudtrail.amazonaws.com/*")}]}}]}}
+            R["OrgTrailFn"] = {"Type": "AWS::Lambda::Function", "Properties": {"FunctionName": "secloop-org-trail-setup", "Runtime": "python3.13",
+                "Handler": "index.handler", "Timeout": 180, "Role": att("OrgTrailRole", "Arn"), "Code": {"ZipFile": ORG_TRAIL_CODE}}}
+            R["OrgTrail"] = {"Type": "Custom::SecLoopOrgTrail", "DependsOn": TRAIL_DEPS, "Properties": {
+                "ServiceToken": att("OrgTrailFn", "Arn"), "Name": "secloop-org-trail", "Bucket": TB_NAME}}
     # central roles may enter the member role of any account in this organization
     ASSUME = {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": f"arn:aws:iam::*:role/{MEMBER_ROLE}",
               "Condition": {"StringEquals": {"aws:ResourceOrgID": ORG_ID}}}
@@ -526,6 +764,14 @@ if ORG.get("enabled"):
         R[rn]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"].append(ASSUME)
     R["CollectorRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"].append(
         {"Effect": "Allow", "Action": ["organizations:ListAccounts", "organizations:DescribeOrganization"], "Resource": "*"})
+    # Security Hub standards of the managed accounts (console "组织管理" page): read, and enable FSBP after an administrator confirms
+    R["CollectorRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"].append(
+        {"Effect": "Allow", "Action": ["securityhub:GetEnabledStandards", "securityhub:BatchEnableStandards"], "Resource": SH_HUB})
+    R["OrgStandards"] = {"Type": "AWS::Lambda::Function", "DependsOn": ["AppConfigDeployment"], "Properties": {
+        "FunctionName": "secloop-org-standards", "Runtime": "python3.13", "Handler": "handlers.org_standards", "Timeout": 300, "MemorySize": 256,
+        "Role": att("CollectorRole", "Arn"), "Code": {"S3Bucket": CODE_BUCKET, "S3Key": CODE_KEY}, "Environment": {"Variables": ENV}}}
+    R["OrgStandardsLogs"] = {"Type": "AWS::Logs::LogGroup", "DeletionPolicy": "Delete",
+                             "Properties": {"LogGroupName": "/aws/lambda/secloop-org-standards", "RetentionInDays": 30}}
 
     # ---- member account template (deployed by the StackSet to every account of the organization, new accounts included)
     M_R = {}
@@ -549,9 +795,13 @@ if ORG.get("enabled"):
         "Policies": [{"PolicyName": "secloop-org-member", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Action": ["securityhub:BatchImportFindings", "securityhub:GetFindings"], "Resource": [
                 sub("arn:aws:securityhub:${AWS::Region}:${AWS::AccountId}:product/${AWS::AccountId}/default"), sub("arn:aws:securityhub:${AWS::Region}:${AWS::AccountId}:hub/default")]},
+            # Security Hub standards: read in both modes; FSBP is enabled only when an administrator confirms it in the console
+            {"Effect": "Allow", "Action": ["securityhub:GetEnabledStandards", "securityhub:BatchEnableStandards"],
+             "Resource": sub("arn:aws:securityhub:${AWS::Region}:${AWS::AccountId}:hub/default")},
             {"Effect": "Allow", "Action": ["iam:GetAccountAuthorizationDetails", "iam:ListAccessKeys", "iam:GetLoginProfile", "iam:ListAttachedUserPolicies",
                 "iam:ListAttachedRolePolicies", "iam:ListAttachedGroupPolicies", "iam:ListUserPolicies", "iam:GetUserPolicy", "iam:ListRolePolicies",
-                "iam:GetRolePolicy", "cloudtrail:GetTrailStatus"], "Resource": "*"},
+                "iam:GetRolePolicy", "cloudtrail:GetTrailStatus", "ec2:DescribeInstances", "ec2:DescribeSecurityGroups",
+                "ec2:DescribeNetworkInterfaces"], "Resource": "*"},
             *REMEDIATE_STMTS]}}]}}
     if REMEDIATE:
         M_R["BackupBucket"] = {"Type": "AWS::S3::Bucket", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain", "Properties": {
@@ -610,18 +860,38 @@ if ORG.get("enabled"):
     M_R["ConfigSetup"] = {"Type": "Custom::SecLoopConfigRecorder", "DependsOn": ["ConfigBucketPolicy"], "Properties": {
         "ServiceToken": att("ConfigSetupFn", "Arn"), "Bucket": ref("ConfigBucket"),
         "RoleArn": sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig")}}
+    # guard: the central (security) account is covered by the main stack; if a stack instance ever lands there, it creates nothing
+    for _v in M_R.values():
+        _v["Condition"] = "NotCentral"
+    M_R["Placeholder"] = {"Type": "AWS::CloudFormation::WaitConditionHandle"}   # a stack needs at least one resource
     member_tpl = {"AWSTemplateFormatVersion": "2010-09-09", "Description": "SecLoop organization member account (deployed by StackSet secloop-org-member)",
-                  "Parameters": {"CentralAccount": {"Type": "String"}, "CentralBusArn": {"Type": "String"}}, "Resources": M_R}
+                  "Parameters": {"CentralAccount": {"Type": "String"}, "CentralBusArn": {"Type": "String"}},
+                  "Conditions": {"NotCentral": {"Fn::Not": [{"Fn::Equals": [ref("AWS::AccountId"), ref("CentralAccount")]}]}}, "Resources": M_R}
     body = json.dumps(member_tpl, ensure_ascii=False, separators=(",", ":"))
     assert len(body.encode()) < 51200, f"member template too large for TemplateBody: {len(body.encode())} bytes"
+    # deployment targets:
+    #   scope "all"      -> the whole organization, new accounts join automatically; the security account itself is excluded
+    #                       (a service-managed StackSet never deploys to the management account)
+    #   scope "selected" -> only the selected accounts (security account excluded); no automatic deployment to new accounts
+    if SELECTED:
+        targets = [a for a in SCOPE if a not in (MGMT,)]
+        groups = [{"DeploymentTargets": {"OrganizationalUnitIds": [ROOT_ID], "Accounts": targets, "AccountFilterType": "INTERSECTION"},
+                   "Regions": [ref("AWS::Region")]}] if targets else []
+        auto = {"Enabled": False}
+    else:
+        dt = {"OrganizationalUnitIds": [ROOT_ID]}
+        if DELEGATED:
+            dt.update({"Accounts": [ref("AWS::AccountId")], "AccountFilterType": "DIFFERENCE"})
+        groups = [{"DeploymentTargets": dt, "Regions": [ref("AWS::Region")]}]
+        auto = {"Enabled": True, "RetainStacksOnAccountRemoval": False}
     R["OrgStackSet"] = {"Type": "AWS::CloudFormation::StackSet", "Properties": {
         "StackSetName": "secloop-org-member", "Description": "SecLoop organization mode: member account resources",
-        "PermissionModel": "SERVICE_MANAGED", "AutoDeployment": {"Enabled": True, "RetainStacksOnAccountRemoval": False},
+        "PermissionModel": "SERVICE_MANAGED", "AutoDeployment": auto, "CallAs": "DELEGATED_ADMIN" if DELEGATED else "SELF",
         "Capabilities": ["CAPABILITY_NAMED_IAM"], "TemplateBody": body,
         "Parameters": [{"ParameterKey": "CentralAccount", "ParameterValue": ref("AWS::AccountId")},
                        {"ParameterKey": "CentralBusArn", "ParameterValue": att("OrgBus", "Arn")}],
         "OperationPreferences": {"FailureTolerancePercentage": 100, "MaxConcurrentPercentage": 25, "RegionConcurrencyType": "PARALLEL"},
-        "StackInstancesGroup": [{"DeploymentTargets": {"OrganizationalUnitIds": [ROOT_ID]}, "Regions": [ref("AWS::Region")]}]}}
+        **({"StackInstancesGroup": groups} if groups else {})}}
     O["OrgBusArn"] = {"Value": att("OrgBus", "Arn")}
     O["OrgStackSet"] = {"Value": "secloop-org-member"}
 
@@ -629,6 +899,7 @@ RATE = {"1h": "rate(1 hour)", "6h": "rate(6 hours)", "24h": "rate(1 day)"}
 scan_rate = lambda sid: RATE.get(CFG["ingestion"]["params"].get(sid, {}).get("interval", "24h"), "rate(1 day)")  # noqa: E731
 SCHED = {"IdcSchedule": ("IdcScanner", scan_rate("idc_scan"), CFG["ingestion"]["sources"].get("idc_scan")),
          "IamSchedule": ("IamScanner", scan_rate("iam_scan"), CFG["ingestion"]["sources"].get("iam_scan")),
+         "ExposureSchedule": ("ExposureScanner", scan_rate("exposure_scan"), CFG["ingestion"]["sources"].get("exposure_scan")),
          "DigestSchedule": ("Digest", "cron(30 1 * * ? *)", True)}  # 09:30 Asia/Shanghai
 for lid, (f, expr, on) in SCHED.items():
     R[lid] = {"Type": "AWS::Events::Rule", "Properties": {"Name": f"secloop-{lid.lower()}", "ScheduleExpression": expr, "State": "ENABLED" if on else "DISABLED",
@@ -650,32 +921,6 @@ for _lid in sorted(k for k, v in R.items() if v["Type"] == "AWS::Lambda::Permiss
         R[_lid]["DependsOn"] = sorted(set(R[_lid].get("DependsOn", [])) | {_prev[_fn]})
     _prev[_fn] = _lid
 
-# ---------------------------------------------------------------- permissions boundary on every role of this stack
-# Fixed list (independent of config): the console's CloudFormation service role may only create or change secloop-* roles that
-# carry this boundary, and cannot edit the boundary itself, so a console update can never produce a role beyond these actions.
-BOUNDARY = "secloop-role-boundary"
-BOUNDARY_ACTIONS = [
-    "aidevops:CreateBacklogTask", "aidevops:GetBacklogTask", "aidevops:ListExecutions", "aidevops:ListJournalRecords",
-    "appconfig:GetLatestConfiguration", "appconfig:StartConfigurationSession", "cloudtrail:GetTrailStatus", "cloudtrail:StartLogging",
-    "config:StartConfigurationRecorder", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:UpdateItem",
-    "iam:AttachGroupPolicy", "iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:CreateAccessKey", "iam:CreateServiceLinkedRole",
-    "iam:DeactivateMFADevice", "iam:DeleteAccessKey", "iam:DeleteLoginProfile", "iam:DeleteRolePolicy", "iam:DeleteUserPolicy",
-    "iam:DetachGroupPolicy", "iam:DetachRolePolicy", "iam:DetachUserPolicy", "iam:GetAccountAuthorizationDetails", "iam:GetLoginProfile",
-    "iam:GetPolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:GetUser", "iam:GetUserPolicy", "iam:ListAccessKeys", "iam:ListAttachedGroupPolicies",
-    "iam:ListAttachedRolePolicies", "iam:ListAttachedUserPolicies", "iam:ListMFADevices", "iam:ListPolicies", "iam:ListRolePolicies",
-    "iam:ListUserPolicies", "iam:ListVirtualMFADevices", "iam:PassRole", "iam:PutRolePolicy", "iam:PutUserPolicy", "iam:TagMFADevice",
-    "iam:TagPolicy", "iam:TagRole", "iam:TagUser", "iam:UntagRole", "iam:UntagUser", "iam:UpdateAccessKey", "identitystore:DescribeGroup",
-    "identitystore:DescribeUser", "identitystore:ListGroupMemberships", "kms:Decrypt", "kms:GenerateDataKey", "lambda:InvokeFunction",
-    "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "organizations:DescribeOrganization", "organizations:ListAccounts",
-    "s3:GetAccountPublicAccessBlock", "s3:GetBucketAcl", "s3:GetBucketLocation", "s3:GetBucketPolicy", "s3:GetBucketPolicyStatus",
-    "s3:GetBucketPublicAccessBlock", "s3:GetObject", "s3:ListBucket", "s3:PutBucketPolicy", "s3:PutObject", "securityhub:BatchEnableStandards",
-    "securityhub:BatchImportFindings", "securityhub:BatchUpdateFindings", "securityhub:GetEnabledStandards", "securityhub:GetFindings",
-    "ses:SendEmail", "sns:Publish", "ssm:GetAutomationExecution", "ssm:StartAutomationExecution", "sso:DescribePermissionSet",
-    "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListAccountsForProvisionedPermissionSet", "sso:ListInstances",
-    "sso:ListManagedPoliciesInPermissionSet", "sso:ListPermissionSets", "states:SendTaskFailure", "states:StartExecution", "sts:AssumeRole"]
-R["RoleBoundary"] = {"Type": "AWS::IAM::ManagedPolicy", "Properties": {"ManagedPolicyName": BOUNDARY,
-    "Description": "SecLoop: permissions boundary for the roles of the SecLoop stack",
-    "PolicyDocument": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": BOUNDARY_ACTIONS, "Resource": "*"}]}}}
 for _n, _r in R.items():
     if _r["Type"] != "AWS::IAM::Role":
         continue
@@ -683,12 +928,14 @@ for _n, _r in R.items():
              for a in ([st["Action"]] if isinstance(st["Action"], str) else st["Action"])}
     if _acts - set(BOUNDARY_ACTIONS):
         sys.exit(f"{_n}: actions outside {BOUNDARY}: {sorted(_acts - set(BOUNDARY_ACTIONS))}")
-    _r["Properties"]["PermissionsBoundary"] = ref("RoleBoundary")
+    _r["Properties"]["PermissionsBoundary"] = BOUNDARY_ARN
 
 tpl = {"AWSTemplateFormatVersion": "2010-09-09", "Description": "SecLoop v0.1 (identity + CloudTrail activity detection)",
        "Parameters": {**{p: {"Type": "String", "Default": "false", "AllowedValues": ["true", "false"], "Description": "由 deploy/preflight.py 检测：前置条件缺失时为 true"}
-                         for p in ("EnableSecurityHub", "CreateTrail", "CreateExternalAnalyzer", "CreateUnusedAnalyzer", "CreateConfigRecorder", "EnableFsbp")}},
+                         for p in ("EnableSecurityHub", "CreateTrail", "CreateExternalAnalyzer", "CreateUnusedAnalyzer", "CreateConfigRecorder", "EnableFsbp",
+                                   "EnableGuardDuty")}},
        "Conditions": {"DoEnableSecurityHub": {"Fn::Equals": [ref("EnableSecurityHub"), "true"]},
+                      "DoEnableGuardDuty": {"Fn::Equals": [ref("EnableGuardDuty"), "true"]},
                       "DoCreateTrail": {"Fn::Equals": [ref("CreateTrail"), "true"]}, "DoCreateExternalAnalyzer": {"Fn::Equals": [ref("CreateExternalAnalyzer"), "true"]},
                       "DoCreateUnusedAnalyzer": {"Fn::Equals": [ref("CreateUnusedAnalyzer"), "true"]},
                       "DoCreateConfigRecorder": {"Fn::Equals": [ref("CreateConfigRecorder"), "true"]},

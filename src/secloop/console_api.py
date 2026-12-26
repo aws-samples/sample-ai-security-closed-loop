@@ -6,6 +6,9 @@ Routes (all require a valid Cognito access token, checked by API Gateway before 
   GET  /api/status        stack status, caller, whether the caller may update
   GET  /api/config        config.json currently deployed (AppConfig)
   GET  /api/dashboard     read-only dashboard data
+  GET  /api/org/standards   Security Hub standards of the managed accounts; POST {"accounts": [...]} enables FSBP where none (SecLoopAdmin)
+  GET  /api/exposure      latest public exposure scan (security groups open to 0.0.0.0/0 or ::/0); POST /api/exposure/scan (SecLoopAdmin)
+  GET  /api/cost          this month's cost of the SecLoop services (cached 1 h); POST /api/cost/refresh (SecLoopAdmin) refreshes it
   POST /api/apply         {"config": {...}}  -> regenerate the template and update the main stack   (group SecLoopAdmin)
   GET  /api/apply/status  stack status + recent events
 
@@ -13,10 +16,11 @@ The update runs as a dedicated CloudFormation service role (CFN_ROLE_ARN); this 
 CloudFormation and write templates under templates/ in the artifact bucket.
 """
 import base64
-import json
-import os
 import contextlib
 import io
+import json
+import os
+import re
 import runpy
 import sys
 import tempfile
@@ -24,7 +28,8 @@ import time
 
 from botocore.exceptions import ClientError
 
-from .common import ACCOUNT, REGION, audit, client, log, org_accounts
+from .common import ACCOUNT, REGION, audit, client, finding_account, gd_band, log
+from .cost import month_cost
 
 STACK = os.environ.get("MAIN_STACK", "secloop")
 CFN_ROLE = os.environ.get("CFN_ROLE_ARN", "")
@@ -43,7 +48,10 @@ def _caller(event):
     claims = (((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt") or {}).get("claims") or {}
     raw = claims.get("cognito:groups", "")
     groups = set(raw if isinstance(raw, list) else raw.strip("[]").replace(",", " ").split())
-    return {"user": claims.get("username") or claims.get("sub", ""), "groups": sorted(groups)}
+    # SecLoopAccount-<account ID>: read-only, limited to those accounts (dashboard only). SecLoopAdmin / SecLoopViewer see every account.
+    scoped = sorted({g.split("-", 1)[1] for g in groups if re.fullmatch(r"SecLoopAccount-\d{12}", g)})
+    return {"user": claims.get("username") or claims.get("sub", ""), "groups": sorted(groups),
+            "accounts": None if VIEW_GROUPS & groups else (scoped or None)}
 
 
 def _stack():
@@ -136,22 +144,38 @@ def _row(f, source):
     rule = udf.get("secloop_rule")
     if not rule:
         cid = (f.get("Compliance") or {}).get("SecurityControlId", "")
-        rule = ("cspm:" + cid.replace(".", "_")) if cid.startswith("IAM.") else ("ct:" + pf["secloop/rule"]) if pf.get("secloop/rule") else source
+        rule = (("cspm:" + cid.replace(".", "_")) if cid.startswith("IAM.") else ("ct:" + pf["secloop/rule"]) if pf.get("secloop/rule")
+                else ("gd:" + gd_band(f)) if source == "guardduty" else source)
     return {"source": source, "rule": rule, "label": udf.get("secloop_label") or SEV_TO_LABEL.get((f.get("Severity") or {}).get("Label"), "LOW"),
             "triaged": bool(udf.get("secloop_incident") or udf.get("secloop_label")), "workflow": (f.get("Workflow") or {}).get("Status", ""),
-            "account": f.get("AwsAccountId", "")}
+            "account": finding_account(f)}
 
 
-def dashboard():
+def dashboard(viewer=None):
+    """viewer: None = every account; otherwise the account IDs an account-scoped read-only user may see."""
     errors, findings, incidents, execs = [], [], [], []
+    try:   # same scope as the pipeline (common.in_scope): a Security Hub administrator also sees findings of accounts SecLoop does not manage
+        o = _deployed_config(_stack()[1]).get("organization") or {}
+        if not o.get("enabled"):
+            scope = {ACCOUNT}
+        elif o.get("scope") == "selected":
+            scope = {str(a) for a in o.get("accounts") or []} | {ACCOUNT}
+        else:
+            scope = None
+        if viewer:
+            scope = set(viewer) & scope if scope is not None else set(viewer)
+    except Exception as e:  # noqa: BLE001
+        scope = None
+        errors.append(f"配置: {str(e)[:200]}")
     eq = lambda v: [{"Comparison": "EQUALS", "Value": v}]  # noqa: E731
     base = {"RecordState": eq("ACTIVE"), "WorkflowStatus": eq("NEW") + eq("NOTIFIED")}
     queries = {"secloop": {"GeneratorId": [{"Comparison": "PREFIX", "Value": "secloop/"}]},   # every account (organization mode included)
                "access_analyzer": {"ProductName": eq("IAM Access Analyzer")},
-               "iam_controls": {"ComplianceSecurityControlId": [{"Comparison": "PREFIX", "Value": "IAM."}], "ComplianceStatus": eq("FAILED")}}
+               "iam_controls": {"ComplianceSecurityControlId": [{"Comparison": "PREFIX", "Value": "IAM."}], "ComplianceStatus": eq("FAILED")},
+               "guardduty": {"ProductName": eq("GuardDuty")}}
     for src, flt in queries.items():
         try:
-            findings += [_row(f, src) for f in _findings(dict(flt, **base))]
+            findings += [_row(f, src) for f in _findings(dict(flt, **base)) if scope is None or finding_account(f) in scope]
         except Exception as e:  # noqa: BLE001
             errors.append(f"Security Hub {src}: {str(e)[:200]}")
     try:
@@ -173,6 +197,8 @@ def dashboard():
                 if x.get("status") not in ("closed", "failed"):
                     x.pop("closed_at", None); x.pop("closed_by", None)
                 x["account"] = dec.get("account", "")
+                if scope is not None and x["account"] not in scope:
+                    continue
                 x["key"] = x.pop("incident_key", "")[:16]
                 x["label"] = LEGACY.get(x.get("priority"), x.get("priority", "LOW"))
                 x["occurrences"] = int(x.get("occurrences") or 1)
@@ -183,13 +209,33 @@ def dashboard():
     except Exception as e:  # noqa: BLE001
         errors.append(f"事件表: {str(e)[:200]}")
     try:
+        if viewer:   # executions are not attributed to an account
+            raise LookupError
         arn = f"arn:aws:states:{REGION}:{ACCOUNT}:stateMachine:secloop-pipeline"
         execs = [{"name": x["name"], "status": x["status"], "start": x.get("startDate"), "stop": x.get("stopDate")}
                  for x in client("stepfunctions").list_executions(stateMachineArn=arn, maxResults=200)["executions"]]
+    except LookupError:
+        pass
     except Exception as e:  # noqa: BLE001
         errors.append(f"Step Functions: {str(e)[:200]}")
     return {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "account": ACCOUNT, "region": REGION, "stack": STACK,
-            "findings": findings, "incidents": incidents, "executions": execs, "errors": errors}
+            "scope": sorted(scope) if scope is not None else None, "findings": findings, "incidents": incidents, "executions": execs, "errors": errors}
+
+
+_COST = {"at": 0.0, "data": None}
+
+
+def month_cost_cached(force=False):
+    """Cost Explorer charges 0.01 USD per request (two per estimate) and its data is updated only a few times a day:
+    keep the result for an hour; an administrator can force a refresh, at most once a minute."""
+    age = time.time() - _COST["at"]
+    if not _COST["data"] or age > 3600 or (force and age > 60):
+        try:
+            _COST["data"] = month_cost(client("ce"))   # Cost Explorer endpoint is us-east-1 (the stack Region)
+        except ClientError as e:
+            return {"error": f"Cost Explorer 不可用：{e.response['Error']['Code']}（新账号需先在控制台打开一次 Cost Explorer）"}
+        _COST["at"] = time.time()
+    return dict(_COST["data"], cachedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_COST["at"])))
 
 
 # ---------------------------------------------------------------- organization mode
@@ -202,7 +248,24 @@ def _org():
         if e.response["Error"]["Code"] in ("AWSOrganizationsNotInUseException", "AccessDeniedException"):
             return None
         raise
-    return {"orgId": org["Id"], "managementAccount": org["MasterAccountId"], "isManagement": org["MasterAccountId"] == ACCOUNT}
+    res = {"orgId": org["Id"], "managementAccount": org["MasterAccountId"], "isManagement": org["MasterAccountId"] == ACCOUNT, "delegated": []}
+    if not res["isManagement"]:
+        try:   # works only when this account is a delegated administrator of at least one service
+            res["delegated"] = sorted(x["ServicePrincipal"] for page in o.get_paginator("list_delegated_services_for_account").paginate(AccountId=ACCOUNT)
+                                      for x in page["DelegatedServices"])
+        except ClientError as e:
+            if e.response["Error"]["Code"] not in ("AccessDeniedException", "AccountNotRegisteredException"):
+                raise
+    missing = [sp for sp in REQUIRED_DELEGATIONS if sp not in res["delegated"]]
+    res["deployment"] = "management" if res["isManagement"] else ("delegated" if not missing else "")
+    res["missingDelegations"] = [] if res["isManagement"] else missing
+    res["bootstrapCommand"] = "" if res["isManagement"] else f"deploy/org-bootstrap.sh {ACCOUNT}   # 在组织管理账号 {org['MasterAccountId']} 中运行"
+    return res
+
+
+# a dedicated security account needs these delegations from the management account (deploy/org-bootstrap.sh)
+REQUIRED_DELEGATIONS = ("securityhub.amazonaws.com", "member.org.stacksets.cloudformation.amazonaws.com")
+OPTIONAL_DELEGATIONS = ("access-analyzer.amazonaws.com", "cloudtrail.amazonaws.com")   # only needed when SecLoop must create them
 
 
 def org_status():
@@ -215,20 +278,29 @@ def org_status():
     if not org:
         return res
     res.update(org)
-    if not org["isManagement"]:
+    o_cfg = cfg.get("organization") or {}
+    res["scope"] = o_cfg.get("scope", "all")
+    res["selected"] = o_cfg.get("accounts") or []
+    res["self"] = ACCOUNT
+    if not org["deployment"]:
         return res
     o = client("organizations")
     accts = [a for page in o.get_paginator("list_accounts").paginate() for a in page["Accounts"]]
-    res["accounts"] = [{"id": a["Id"], "name": a.get("Name", ""), "status": a["Status"], "management": a["Id"] == ACCOUNT} for a in accts]
+    res["accounts"] = [{"id": a["Id"], "name": a.get("Name", ""), "status": a["Status"], "management": a["Id"] == org["managementAccount"],
+                        "self": a["Id"] == ACCOUNT} for a in accts]
     sh = client("securityhub")
     try:
-        admins = sh.list_organization_admin_accounts().get("AdminAccounts", [])
-        res["securityHubAdmin"] = next((a["AccountId"] for a in admins if a.get("Status") == "ENABLED"), "")
+        if org["deployment"] == "delegated":   # ListOrganizationAdminAccounts is management-account only; the delegation proves it
+            res["securityHubAdmin"] = ACCOUNT if "securityhub.amazonaws.com" in org["delegated"] else ""
+        else:
+            admins = sh.list_organization_admin_accounts().get("AdminAccounts", [])
+            res["securityHubAdmin"] = next((a["AccountId"] for a in admins if a.get("Status") == "ENABLED"), "")
         res["securityHubMembers"] = len([m for page in sh.get_paginator("list_members").paginate(OnlyAssociated=False) for m in page["Members"]])
     except ClientError as e:
         res["securityHubError"] = str(e)[:200]
     try:
-        inst = [x for page in client("cloudformation").get_paginator("list_stack_instances").paginate(StackSetName="secloop-org-member")
+        inst = [x for page in client("cloudformation").get_paginator("list_stack_instances").paginate(
+                    StackSetName="secloop-org-member", CallAs="DELEGATED_ADMIN" if org["deployment"] == "delegated" else "SELF")
                 for x in page["Summaries"]]
         by = {}
         for x in inst:
@@ -255,55 +327,243 @@ def _wait_sh_admin(sh, attempts=12, delay=5):
     raise RuntimeError("Security Hub 委派管理员未在 60 秒内生效，请稍后重试")
 
 
-def org_set(enable, caller, mode=None):
-    """Enable / disable organization mode (management account only). Enabling first does the one-time organization setup
-    that CloudFormation cannot express, then updates the stack; disabling removes the StackSet (member resources) via the stack."""
+def _wait_gd_admin(gd, attempts=12, delay=5):
+    """Same as _wait_sh_admin for GuardDuty (at most ~60 s)."""
+    for _ in range(attempts):
+        if any(a["AdminAccountId"] == ACCOUNT and a.get("AdminStatus") == "ENABLED"
+               for a in gd.list_organization_admin_accounts().get("AdminAccounts", [])):
+            return
+        time.sleep(delay)   # back-off between readiness polls (bounded by attempts)
+    raise RuntimeError("GuardDuty 委派管理员未在 60 秒内生效，请稍后重试")
+
+
+def _org_accounts_all():
+    return [a for page in client("organizations").get_paginator("list_accounts").paginate() for a in page["Accounts"]]
+
+
+GONE = ("Removed", "Resigned", "Deleted")   # member statuses that no longer aggregate findings to this account
+
+
+def _guardduty_members(cfg, scope, want, all_accts, delegated, org):
+    """GuardDuty findings of managed accounts reach this account when it is the GuardDuty administrator: add the in-scope
+    accounts as members (GuardDuty is then enabled in them); scope "all" also auto-enables new accounts. Skipped when the
+    GuardDuty source is off or this account is not the GuardDuty administrator."""
+    if not (cfg.get("ingestion") or {}).get("sources", {}).get("gd"):
+        return []
+    gd = client("guardduty")
+    note = "成员账号不会自动开启 GuardDuty（已开启的账号，其发现仍经 Security Hub 汇聚）"
+    out = []
+    if delegated:
+        if "guardduty.amazonaws.com" not in org["delegated"]:
+            return [f"GuardDuty：本账号不是 GuardDuty 委派管理员，{note}；在管理账号运行 org-bootstrap.sh"]
+    else:   # management-account deployment: make this account the GuardDuty administrator, as for Security Hub
+        admins = [a["AdminAccountId"] for a in gd.list_organization_admin_accounts().get("AdminAccounts", []) if a.get("AdminStatus") == "ENABLED"]
+        if admins and ACCOUNT not in admins:
+            return [f"GuardDuty：委派管理员已是账号 {admins[0]}（未改动），{note}"]
+        if not admins:
+            gd.enable_organization_admin_account(AdminAccountId=ACCOUNT); out.append("已把本账号设为 GuardDuty 委派管理员")
+            _wait_gd_admin(gd)
+    det = (gd.list_detectors().get("DetectorIds") or [None])[0]
+    if not det:
+        return out + ["GuardDuty：本账号还没有 detector（部署主栈时会开启），稍后重新开启组织管理以加入成员"]
+    if scope == "all":
+        gd.update_organization_configuration(DetectorId=det, AutoEnableOrganizationMembers="NEW"); out.append("GuardDuty：新账号自动开启")
+    have = {m["AccountId"] for page in gd.get_paginator("list_members").paginate(DetectorId=det, OnlyAssociated="false") for m in page["Members"]
+            if m.get("RelationshipStatus") not in GONE}   # a removed / resigned member must be added again
+    email = {a["Id"]: a.get("Email", "") for a in all_accts}
+    new = [a for a in want if a not in have and a != org["managementAccount"]]   # the management account manages its own detector
+    for i in range(0, len(new), 50):
+        gd.create_members(DetectorId=det, AccountDetails=[{"AccountId": a, "Email": email.get(a) or f"{a}@example.invalid"} for a in new[i:i + 50]])
+    if new:
+        out.append(f"GuardDuty：已把 {len(new)} 个账号加入（成员账号随之开启 GuardDuty 默认功能）")
+    return out
+
+
+def _trail_bucket_state(create):
+    """The organization trail bucket and its policy are retained when organization mode is turned off (audit logs);
+    turning it on again must reuse them instead of creating them."""
+    if not create:
+        return {"orgTrailBucketExists": False, "orgTrailBucketPolicyExists": False}
+    s3, name = client("s3"), f"secloop-org-trail-{ACCOUNT}-{REGION}"
+    try:
+        s3.head_bucket(Bucket=name, ExpectedBucketOwner=ACCOUNT)
+    except ClientError as e:
+        if e.response["Error"]["Code"] in ("404", "NoSuchBucket", "NotFound"):
+            return {"orgTrailBucketExists": False, "orgTrailBucketPolicyExists": False}
+        raise
+    try:
+        s3.get_bucket_policy(Bucket=name, ExpectedBucketOwner=ACCOUNT)
+        has_policy = True
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "NoSuchBucketPolicy":
+            raise
+        has_policy = False
+    return {"orgTrailBucketExists": True, "orgTrailBucketPolicyExists": has_policy}
+
+
+def _remove_members(cur):
+    """Remove the Security Hub / GuardDuty member relationships of the managed accounts (scope "all": every member) and turn
+    auto-enable off. The services stay enabled in those accounts (and keep billing there) until their owners disable them."""
+    steps, scope = [], cur.get("scope", "all")
+    picked = {str(a) for a in cur.get("accounts") or []}
+    sh = client("securityhub")
+    try:
+        if scope == "all":
+            sh.update_organization_configuration(AutoEnable=False, AutoEnableStandards="NONE")
+        ids = [m["AccountId"] for page in sh.get_paginator("list_members").paginate(OnlyAssociated=False) for m in page["Members"]
+               if scope == "all" or m["AccountId"] in picked]
+        for i in range(0, len(ids), 50):
+            sh.disassociate_members(AccountIds=ids[i:i + 50]); sh.delete_members(AccountIds=ids[i:i + 50])
+        steps.append(f"Security Hub：已移除 {len(ids)} 个成员" + ("，新账号不再自动开启" if scope == "all" else ""))
+    except ClientError as e:
+        steps.append(f"Security Hub 成员移除失败：{e.response['Error']['Code']}")
+    gd = client("guardduty")
+    try:
+        det = (gd.list_detectors().get("DetectorIds") or [None])[0]
+        if det:
+            if scope == "all":
+                gd.update_organization_configuration(DetectorId=det, AutoEnableOrganizationMembers="NONE")
+            ids = [m["AccountId"] for page in gd.get_paginator("list_members").paginate(DetectorId=det, OnlyAssociated="false")
+                   for m in page["Members"] if scope == "all" or m["AccountId"] in picked]
+            for i in range(0, len(ids), 50):
+                gd.disassociate_members(DetectorId=det, AccountIds=ids[i:i + 50]); gd.delete_members(DetectorId=det, AccountIds=ids[i:i + 50])
+            steps.append(f"GuardDuty：已移除 {len(ids)} 个成员" + ("，新账号不再自动开启" if scope == "all" else ""))
+    except ClientError as e:
+        steps.append(f"GuardDuty 成员移除失败：{e.response['Error']['Code']}")
+    return steps
+
+
+def exposure_snapshot(viewer=None):
+    """Latest public exposure scan (written by secloop-exposure-scanner); account-scoped viewers get only their accounts."""
+    try:
+        body = client("s3").get_object(Bucket=os.environ["ARTIFACTS_BUCKET"], Key="exposure/latest.json", ExpectedBucketOwner=ACCOUNT)["Body"].read()
+    except ClientError as e:
+        if e.response["Error"]["Code"] in ("NoSuchKey", "404"):
+            return {"generated": None, "groups": [], "accounts": [], "failed": {}}
+        raise
+    snap = json.loads(body)
+    if viewer:
+        keep = set(viewer)
+        snap["groups"] = [g for g in snap.get("groups", []) if g.get("account") in keep]
+        snap["accounts"] = [a for a in snap.get("accounts", []) if a in keep]
+        snap["failed"] = {k: v for k, v in (snap.get("failed") or {}).items() if k in keep}
+    return snap
+
+
+def org_standards(enable=None, caller=""):
+    """Security Hub standards of the managed accounts, read (and FSBP enabled) through secloop-org-standards in the main stack."""
+    try:
+        r = client("lambda").invoke(FunctionName="secloop-org-standards", Payload=json.dumps({"enable": enable or [], "caller": caller}).encode())
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "ResourceNotFoundException":   # the function exists only while organization mode is on
+            return 400, {"error": "组织管理未开启"}
+        raise
+    out = json.loads(r["Payload"].read() or b"{}")
+    if r.get("FunctionError"):
+        return 500, {"error": str(out.get("errorMessage", "standards check failed"))[:300]}
+    return (400 if "error" in out else 200), out
+
+
+def org_set(enable, caller, mode=None, scope=None, accounts=None, remove_members=False):
+    """Enable / disable organization mode, or change its mode / scope.
+    deployment "management": SecLoop runs in the management account and does the one-time organization setup itself.
+    deployment "delegated" (recommended): SecLoop runs in a dedicated security account; the management account has already run
+    deploy/org-bootstrap.sh (trusted access + delegated administrator registrations), so only delegated-admin calls are made here.
+    Disabling removes the StackSet (member resources) via the stack; Security Hub / GuardDuty stay enabled in the member accounts.
+    remove_members also removes their member relationships with this account (findings stop arriving here) and turns auto-enable off."""
     org = _org()
-    if not org or not org["isManagement"]:
-        return 400, {"error": "只有在组织管理账号中部署的控制台可以开启组织管理"}
+    if not org:
+        return 400, {"error": "本账号不在 AWS Organizations 组织中"}
     s, out = _stack()
     if s["StackStatus"].endswith("_IN_PROGRESS"):
         return 409, {"error": f"栈正在更新（{s['StackStatus']}），请稍后再试"}
     cfg = _deployed_config(out)
+    cur = cfg.get("organization") or {}
     steps = []
-    if enable:
-        o, sh, cf = client("organizations"), client("securityhub"), client("cloudformation")
+    if not enable:
+        if remove_members:
+            steps += _remove_members(cur)
+        new_org = dict(cur, enabled=False)
+        code, res = apply(cfg, caller, org=new_org)
+        audit("config_change", {"changed_by": caller["user"], "organization": "disabled", "removed_members": bool(remove_members)})
+        return code, dict(res, steps=steps)
+    if not org["deployment"]:
+        return 400, {"error": "本账号既不是组织管理账号，也还没有被注册为委派管理员。请在组织管理账号运行：" + org["bootstrapCommand"],
+                     "missingDelegations": org["missingDelegations"]}
+    delegated = org["deployment"] == "delegated"
+    scope = scope if scope in ("all", "selected") else cur.get("scope", "all")
+    all_accts = _org_accounts_all()
+    active = {a["Id"] for a in all_accts if a["Status"] == "ACTIVE"}
+    if scope == "selected":
+        accounts = sorted({str(a) for a in (accounts if accounts is not None else cur.get("accounts") or [])} - {ACCOUNT})   # this account is always managed
+        bad = [a for a in accounts if a not in active]
+        if bad:
+            return 400, {"error": "以下账号不是组织中的有效账号：" + ", ".join(bad)}
+        if not accounts:
+            return 400, {"error": "请至少选择一个要管理的账号（本账号始终纳入管理）"}
+    else:
+        accounts = []
+    o, sh, cf = client("organizations"), client("securityhub"), client("cloudformation")
+    if delegated:
+        if cf.describe_organizations_access(CallAs="DELEGATED_ADMIN").get("Status") != "ENABLED":
+            return 400, {"error": "组织未开启 CloudFormation StackSets 可信访问。请在组织管理账号运行：" + org["bootstrapCommand"]}
+    else:
         if cf.describe_organizations_access().get("Status") != "ENABLED":
             cf.activate_organizations_access(); steps.append("已开启 CloudFormation StackSets 的组织可信访问")
         enabled = {x["ServicePrincipal"] for page in o.get_paginator("list_aws_service_access_for_organization").paginate()
                    for x in page["EnabledServicePrincipals"]}
-        for sp in ("access-analyzer.amazonaws.com", "securityhub.amazonaws.com", "cloudtrail.amazonaws.com"):
+        gd_on = bool((cfg.get("ingestion") or {}).get("sources", {}).get("gd"))
+        for sp in ("access-analyzer.amazonaws.com", "securityhub.amazonaws.com", "cloudtrail.amazonaws.com") + (("guardduty.amazonaws.com",) if gd_on else ()):
             if sp not in enabled:
                 o.enable_aws_service_access(ServicePrincipal=sp); steps.append(f"已开启 {sp} 的组织可信访问")
-        admins = sh.list_organization_admin_accounts().get("AdminAccounts", [])
-        cur = next((a["AccountId"] for a in admins if a.get("Status") == "ENABLED"), "")
-        if cur and cur != ACCOUNT:
-            return 400, {"error": f"Security Hub 委派管理员已是账号 {cur}，请在该账号部署安全管理员版本，或先取消该委派"}
-        if not cur:
+    admins = sh.list_organization_admin_accounts().get("AdminAccounts", []) if not delegated else []
+    cur_admin = next((a["AccountId"] for a in admins if a.get("Status") == "ENABLED"), "")
+    if not delegated:
+        if cur_admin and cur_admin != ACCOUNT:
+            return 400, {"error": f"Security Hub 委派管理员已是账号 {cur_admin}，请在该账号部署 SecLoop（推荐的独立安全账号方式），或先取消该委派"}
+        if not cur_admin:
             sh.enable_organization_admin_account(AdminAccountId=ACCOUNT); steps.append("已把本账号设为 Security Hub 委派管理员")
             _wait_sh_admin(sh)
+    if scope == "all":
         sh.update_organization_configuration(AutoEnable=True, AutoEnableStandards="DEFAULT"); steps.append("新账号自动开启 Security Hub")
-        accts = org_accounts()[1:]   # active accounts except this one
-        have = {m["AccountId"] for page in sh.get_paginator("list_members").paginate(OnlyAssociated=False) for m in page["Members"]}
-        new = [a for a in accts if a not in have]
-        for i in range(0, len(new), 50):
-            sh.create_members(AccountDetails=[{"AccountId": a} for a in new[i:i + 50]])
-        if new:
-            steps.append(f"已把 {len(new)} 个现有账号加入 Security Hub")
-        aa = client("accessanalyzer")
-        types = {x["type"] for page in aa.get_paginator("list_analyzers").paginate() for x in page["analyzers"]}
-        root = o.list_roots()["Roots"][0]["Id"]
-        org_trail = any(t.get("IsOrganizationTrail") for t in client("cloudtrail").describe_trails(includeShadowTrails=True)["trailList"])
-        cur = cfg.get("organization") or {}
-        new_org = {"enabled": True, "orgId": org["orgId"], "rootId": root,
-                   "mode": mode if mode in MODES else cur.get("mode", "monitor"),
-                   "createExternalAnalyzer": "ORGANIZATION" not in types,
-                   "createOrgTrail": not org_trail,
-                   "createUnusedAnalyzer": "ORGANIZATION_UNUSED_ACCESS" not in types}
+        want = sorted(active - {ACCOUNT})
     else:
-        new_org = dict(cfg.get("organization") or {}, enabled=False)
+        want = list(accounts)   # existing Security Hub settings for other accounts are left as they are
+    have = {m["AccountId"] for page in sh.get_paginator("list_members").paginate(OnlyAssociated=False) for m in page["Members"]
+            if m.get("MemberStatus") not in GONE}   # e.g. "Removed" after the administrator changed: add it again
+    new = [a for a in want if a not in have]
+    for i in range(0, len(new), 50):
+        sh.create_members(AccountDetails=[{"AccountId": a} for a in new[i:i + 50]])
+    if new:
+        steps.append(f"已把 {len(new)} 个账号加入 Security Hub")
+    steps += _guardduty_members(cfg, scope, want, all_accts, delegated, org)
+    aa = client("accessanalyzer")
+    types = {x["type"] for page in aa.get_paginator("list_analyzers").paginate() for x in page["analyzers"]}
+    org_trail = any(t.get("IsOrganizationTrail") for t in client("cloudtrail").describe_trails(includeShadowTrails=True)["trailList"])
+    need = {"access-analyzer.amazonaws.com": not ({"ORGANIZATION", "ORGANIZATION_UNUSED_ACCESS"} <= types),
+            "cloudtrail.amazonaws.com": not org_trail}
+    if delegated:
+        lacking = [sp for sp, n in need.items() if n and sp not in org["delegated"]]
+        if lacking:
+            return 400, {"error": "需要在组织管理账号把本账号注册为以下服务的委派管理员（或预先在组织中创建对应的组织分析器 / 组织 trail）："
+                                  + ", ".join(lacking) + "。运行：" + org["bootstrapCommand"]}
+    root = o.list_roots()["Roots"][0]["Id"]
+    # while organization mode stays on, resources SecLoop created stay owned by the stack: an organization trail / analyzer that
+    # exists now may be our own, and recomputing "create only when none exists" would delete it on a scope or mode change
+    keep = cur.get("enabled") and cur.get("deployment") == org["deployment"]
+    own = lambda k: bool(keep and cur.get(k))   # noqa: E731
+    create_trail = own("createOrgTrail") or not org_trail
+    new_org = {"enabled": True, "orgId": org["orgId"], "rootId": root, "managementAccount": org["managementAccount"],
+               "deployment": org["deployment"], "scope": scope, "accounts": accounts,
+               "mode": mode if mode in MODES else cur.get("mode", "monitor"),
+               "createExternalAnalyzer": own("createExternalAnalyzer") or "ORGANIZATION" not in types,
+               "createOrgTrail": create_trail,
+               **({k: cur.get(k, False) for k in ("orgTrailBucketExists", "orgTrailBucketPolicyExists")} if own("createOrgTrail")
+                  else _trail_bucket_state(create_trail)),
+               "createUnusedAnalyzer": own("createUnusedAnalyzer") or "ORGANIZATION_UNUSED_ACCESS" not in types}
     code, res = apply(cfg, caller, org=new_org)
-    audit("config_change", {"changed_by": caller["user"], "organization": "enabled" if enable else "disabled", "mode": new_org.get("mode"), "steps": steps})
+    audit("config_change", {"changed_by": caller["user"], "organization": "enabled", "deployment": org["deployment"], "mode": new_org["mode"],
+                            "scope": scope, "accounts": accounts, "steps": steps})
     return code, dict(res, steps=steps)
 
 
@@ -328,8 +588,8 @@ def run_org_task(event):
     enable, caller, mode = bool(event["enable"]), event["caller"], event.get("mode")
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
-        code, res = org_set(enable, caller, mode)
-        _task_record({"enable": enable, "mode": mode, "started": started, "code": code, **res})
+        code, res = org_set(enable, caller, mode, event.get("scope"), event.get("accounts"), bool(event.get("removeMembers")))
+        _task_record({"enable": enable, "mode": mode, "scope": event.get("scope"), "started": started, "code": code, **res})
     except Exception as e:  # noqa: BLE001
         log.exception("org task failed")
         _task_record({"enable": enable, "started": started, "code": 500, "error": str(e)[:500]})
@@ -341,34 +601,69 @@ def handler(event, ctx):
     caller = _caller(event)
     method = (event.get("requestContext") or {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "")
-    if not VIEW_GROUPS & set(caller["groups"]):
-        return _resp(403, {"error": "当前用户不在 SecLoopAdmin / SecLoopViewer 组"})
+    if not VIEW_GROUPS & set(caller["groups"]) and not caller["accounts"]:
+        return _resp(403, {"error": "当前用户不在 SecLoopAdmin / SecLoopViewer / SecLoopAccount-<账号 ID> 组"})
+    if caller["accounts"] and path not in ("/api/status", "/api/dashboard", "/api/exposure"):   # account-scoped viewers: dashboards only
+        return _resp(403, {"error": "按账号限定的只读用户只能查看看板"})
     try:
         if method == "GET" and path == "/api/status":
             s, out = _stack()
             return _resp(200, {"mode": "cloud", "stack": STACK, "stackStatus": s["StackStatus"], "region": REGION, "account": ACCOUNT,
                                "caller": caller["user"], "groups": caller["groups"], "canUpdate": ADMIN_GROUP in caller["groups"],
-                               "auditUri": out.get("AuditLogS3Uri", "")})
+                               "scopedAccounts": caller["accounts"], "auditUri": "" if caller["accounts"] else out.get("AuditLogS3Uri", "")})
         if method == "GET" and path == "/api/config":
             return _resp(200, _deployed_config(_stack()[1]))
         if method == "GET" and path == "/api/dashboard":
-            return _resp(200, dashboard())
+            return _resp(200, dashboard(caller["accounts"]))
+        if method == "GET" and path == "/api/exposure":
+            return _resp(200, exposure_snapshot(caller["accounts"]))
+        if method == "POST" and path == "/api/exposure/scan":
+            if ADMIN_GROUP not in caller["groups"]:
+                return _resp(403, {"error": "只有 SecLoopAdmin 可以发起扫描"})
+            client("lambda").invoke(FunctionName="secloop-exposure-scanner", InvocationType="Event", Payload=json.dumps({"manual": True}).encode())
+            audit("config_change", {"changed_by": caller["user"], "action": "exposure_scan"})
+            return _resp(202, {"state": "started"})
+        if method == "GET" and path == "/api/cost":
+            return _resp(200, month_cost_cached())
+        if method == "POST" and path == "/api/cost/refresh":
+            if ADMIN_GROUP not in caller["groups"]:
+                return _resp(403, {"error": "只有 SecLoopAdmin 可以刷新费用"})
+            return _resp(200, month_cost_cached(force=True))
         if method == "GET" and path == "/api/org":
             return _resp(200, org_status())
+        if method == "GET" and path == "/api/org/standards":
+            return _resp(*org_standards())
+        if method == "POST" and path == "/api/org/standards":
+            if ADMIN_GROUP not in caller["groups"]:
+                return _resp(403, {"error": "只有 SecLoopAdmin 组成员可以开启安全标准"})
+            raw = event.get("body") or "{}"
+            accts = (json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw) or {}).get("accounts")
+            if not isinstance(accts, list) or not accts or len(accts) > 5000 or not all(isinstance(a, str) and a.isdigit() and len(a) == 12 for a in accts):
+                return _resp(400, {"error": "accounts 必须是 12 位账号 ID 列表"})
+            code, res = org_standards(accts, caller["user"])
+            audit("config_change", {"changed_by": caller["user"], "enable_standard": "FSBP", "accounts": accts})
+            return _resp(code, res)
         if method == "POST" and path == "/api/org":
             if ADMIN_GROUP not in caller["groups"]:
                 return _resp(403, {"error": "只有 SecLoopAdmin 组成员可以开启 / 关闭组织管理"})
             raw = event.get("body") or "{}"
             body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
             org = _org()
-            if not org or not org["isManagement"]:
-                return _resp(400, {"error": "只有在组织管理账号中部署的控制台可以开启组织管理"})
+            if body.get("enable") and (not org or not org["deployment"]):
+                return _resp(400, {"error": "只有组织管理账号，或已由管理账号注册为委派管理员的安全账号，可以开启组织管理"
+                                            + ("。请在组织管理账号运行：" + org["bootstrapCommand"] if org else ""),
+                                   "missingDelegations": (org or {}).get("missingDelegations", [])})
+            accounts = body.get("accounts")
+            if accounts is not None and (not isinstance(accounts, list) or len(accounts) > 5000
+                                         or not all(isinstance(a, str) and a.isdigit() and len(a) == 12 for a in accounts)):
+                return _resp(400, {"error": "accounts 必须是 12 位账号 ID 列表"})
             if _stack()[0]["StackStatus"].endswith("_IN_PROGRESS"):
                 return _resp(409, {"error": "栈正在更新，请稍后再试"})
             _task_record({"enable": bool(body.get("enable")), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "state": "starting"})
             client("lambda").invoke(FunctionName=ctx.function_name, InvocationType="Event",
                                     Payload=json.dumps({"_task": "org_set", "enable": bool(body.get("enable")), "mode": body.get("mode"),
-                                                        "caller": caller}).encode())
+                                                        "scope": body.get("scope"), "accounts": accounts, "caller": caller,
+                                                        "removeMembers": bool(body.get("removeMembers"))}).encode())
             return _resp(202, {"state": "starting"})
         if method == "GET" and path == "/api/apply/status":
             return _resp(200, apply_status())

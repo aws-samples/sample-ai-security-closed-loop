@@ -21,12 +21,25 @@ import Alerting from "./pages/Alerting.jsx";
 import Remediation from "./pages/Remediation.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Organization from "./pages/Organization.jsx";
+import Exposure from "./pages/Exposure.jsx";
 
 const PAGES = {
-  "/dashboard": ["看板", Dashboard], "/organization": ["组织管理", Organization], "/sources": ["信号来源", Sources], "/analysis": ["研判与 DevOps Agent", Analysis],
+  "/dashboard": ["看板", Dashboard], "/exposure": ["公网暴露", Exposure], "/organization": ["组织管理", Organization], "/sources": ["信号来源", Sources], "/analysis": ["研判与 DevOps Agent", Analysis],
   "/risk": ["风险等级", Risk], "/alerting": ["告警", Alerting], "/remediation": ["处置方式", Remediation],
 };
 const route = () => (location.hash.replace(/^#/, "") in PAGES ? location.hash.replace(/^#/, "") : "/dashboard");
+
+/* this month's cost of the services SecLoop uses (Cost Explorer: month to date + forecast) */
+function CostBox({cost}) {
+  const usd = (v) => "$" + Number(v || 0).toFixed(2);
+  if (!cost) return <Box><Spinner /> 正在读取当月费用（Cost Explorer）…</Box>;
+  if (cost.error) return <Alert type="info" header="当月费用">{cost.error}</Alert>;
+  return <Alert type="info" header={`当月费用（${cost.period}，美元）：截至今天 ${usd(cost.monthToDate)} · 本月剩余预测 ${usd(cost.forecast)} · 全月约 ${usd(cost.estimatedMonth)}`}>
+    <SpaceBetween size="xxs">
+      <Box>{(cost.byService || []).slice(0, 8).map(x => `${x.service} ${usd(x.amount)}`).join(" · ") || "本月尚无费用数据"}</Box>
+      {(cost.notes || []).map((n, i) => <Box key={i} color="text-body-secondary" fontSize="body-s">{n}</Box>)}
+    </SpaceBetween></Alert>;
+}
 
 export default function App() {
   const [path, setPath] = useState(route());
@@ -45,7 +58,10 @@ export default function App() {
   }, []);
   useEffect(() => {
     (async () => {
-      try { const s = await api("/api/status"); setStack({...s, canUpdate: s.mode === "server" ? true : s.canUpdate}); await load(); }
+      try {
+        const s = await api("/api/status"); setStack({...s, canUpdate: s.mode === "server" ? true : s.canUpdate});
+        if (!s.scopedAccounts) await load();   // account-scoped read-only users only see the dashboard
+      }
       catch (e) { setLoadErr("无法连接控制台服务：" + e.message); }
     })();
     return () => clearInterval(timer.current);
@@ -59,11 +75,12 @@ export default function App() {
     const v = M.validate(cfg);
     const st = {phase: "check", errors: v.filter(x => x[0] === "err").map(x => x[1]), warnings: v.filter(x => x[0] === "warn").map(x => x[1]), ok: [], enable: [], confirm: false, log: ""};
     setApply(st);
-    if (st.errors.length || stack.mode !== "server") return setApply({...st, phase: "confirm"});
+    api("/api/cost").then(c => setApply(a => a && ({...a, cost: c}))).catch(e => setApply(a => a && ({...a, cost: {error: e.message}})));
+    if (st.errors.length || stack.mode !== "server") return setApply(a => ({...st, cost: a?.cost, phase: "confirm"}));
     try {   // local server: read-only prerequisite check
       const p = await api("/api/preflight", {config: cfg});
-      setApply({...st, phase: "confirm", ok: p.ok || [], enable: p.enable || [], errors: [...st.errors, ...(p.errors || [])], warnings: [...st.warnings, ...(p.warnings || [])]});
-    } catch (e) { setApply({...st, phase: "confirm", errors: [...st.errors, "前置条件检查失败：" + e.message]}); }
+      setApply(a => ({...st, cost: a?.cost, phase: "confirm", ok: p.ok || [], enable: p.enable || [], errors: [...st.errors, ...(p.errors || [])], warnings: [...st.warnings, ...(p.warnings || [])]}));
+    } catch (e) { setApply(a => ({...st, cost: a?.cost, phase: "confirm", errors: [...st.errors, "前置条件检查失败：" + e.message]})); }
   }
   async function submit() {
     setApply(a => ({...a, phase: "running", log: "提交中…"}));
@@ -86,17 +103,20 @@ export default function App() {
     }, 5000);
   }
 
-  const updateBtn = path === "/dashboard" || path === "/organization" ? null :
+  const updateBtn = ["/dashboard", "/organization", "/exposure"].includes(path) ? null :
     <Button variant="primary" onClick={startApply} disabled={!stack?.canUpdate || busy}
             disabledReason={!stack ? "通过托管控制台或本地服务打开后可用" : !stack.canUpdate ? "只读用户（SecLoopViewer）不能更新" : busy ? "栈正在更新" : undefined}>更新</Button>;
-  const [, Page] = PAGES[path];
-  const nav = [{type: "link", text: "看板", href: "#/dashboard"}, {type: "link", text: "组织管理", href: "#/organization"}, {type: "divider"},
+  const scoped = !!stack?.scopedAccounts;
+  const [, Page] = PAGES[scoped && path !== "/exposure" ? "/dashboard" : path];   // account-scoped viewers: the two dashboards only
+  const nav = scoped ? [{type: "link", text: "看板", href: "#/dashboard"}, {type: "link", text: "公网暴露", href: "#/exposure"},
+                        {type: "section", text: "可见账号（只读）", items: stack.scopedAccounts.map(a => ({type: "link", text: a, href: "#/dashboard"}))}] :
+    [{type: "link", text: "看板", href: "#/dashboard"}, {type: "link", text: "公网暴露", href: "#/exposure"}, {type: "link", text: "组织管理", href: "#/organization"}, {type: "divider"},
     {type: "section", text: "汇聚", items: [{type: "link", text: "信号来源", href: "#/sources"}]},
     {type: "section", text: "研判", items: [{type: "link", text: "研判与 DevOps Agent", href: "#/analysis"}, {type: "link", text: "风险等级", href: "#/risk"}]},
     {type: "section", text: "分派与处置", items: [{type: "link", text: "告警", href: "#/alerting"}, {type: "link", text: "处置方式", href: "#/remediation"}]}];
   const notes = [...flash,
     ...(loadErr ? [{type: "error", content: loadErr, id: "err"}] : []),
-    ...(dirty && path !== "/dashboard" && path !== "/organization" ? [{type: "info", content: "有未提交的修改。点“更新”后生效。", id: "dirty",
+    ...(dirty && !["/dashboard", "/organization", "/exposure"].includes(path) ? [{type: "info", content: "有未提交的修改。点“更新”后生效。", id: "dirty",
         action: <Button onClick={() => { if (confirm("放弃未提交的修改，重新加载当前栈的配置？")) load(); }}>放弃修改</Button>}] : [])];
 
   return <>
@@ -128,6 +148,7 @@ export default function App() {
           {apply.enable.length > 0 && <Alert type="warning" header="将由栈开启以下服务（可能产生费用）">
             <ul>{apply.enable.map((m, i) => <li key={i}>{m}</li>)}</ul>
             <Checkbox checked={apply.confirm} onChange={({detail}) => setApply(a => ({...a, confirm: detail.checked}))}>我确认开启以上服务</Checkbox></Alert>}
+          <CostBox cost={apply.cost} />
           <Box color="text-body-secondary">用页面上的全部配置更新栈 {stack?.stack}{stack?.mode === "cloud" ? "（由控制台的 CloudFormation 服务角色执行；前置条件保持部署时的状态）" : "（使用运行 console-server.py 的 AWS 凭证）"}，通常需要 3–10 分钟。</Box>
         </>}
         {(apply.phase === "running" || apply.phase === "done") && <>

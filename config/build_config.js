@@ -8,9 +8,9 @@ const path = require("path"), fs = require("fs");
 const M = require(path.join(__dirname, "..", "console", "model.js"));
 const c = M.defaults();
 
-// v0.1 scope: identity and access management + CloudTrail activity detection
+// scope: identity and access management + CloudTrail activity detection + GuardDuty threat detection
 for (const id of Object.keys(c.ingestion.sources)) c.ingestion.sources[id] = false;
-Object.assign(c.ingestion.sources, {config: true, cspm_iam: true, aa_ext: true, aa_unused: true, idc_scan: true, iam_scan: true, ct_detect: true});
+Object.assign(c.ingestion.sources, {config: true, cspm_iam: true, aa_ext: true, aa_unused: true, idc_scan: true, iam_scan: true, ct_detect: true, gd: true, exposure_scan: true});
 c.ingestion.params.ct_detect.aggregate = false;   // aggregate rules need CloudTrail Lake (not in v0.1)
 
 const ovPath = process.argv[3] || path.join(__dirname, "overrides.json");

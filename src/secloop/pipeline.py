@@ -5,15 +5,36 @@ import json
 import os
 import re
 
-from boto3.dynamodb.conditions import Attr
+from boto3.dynamodb.conditions import Attr, Key
 
-from .common import ACCOUNT, REGION, acct_client, archive_own_finding, archive_snapshot, audit, client, close_incident, config, incident_key_of, incidents, log, now_iso, send_email, sha256, update_finding
+from .common import ACCOUNT, REGION, acct_client, archive_guardduty, archive_own_finding, archive_snapshot, audit, client, close_incident, config, finding_account, gd_band, gd_context, in_scope, is_guardduty, principal_of, incident_key_of, incidents, log, now_iso, send_email, sha256, update_finding
 
 LEVELS = ["HIGH", "MEDIUM", "LOW"]
 ADMIN_POLICY = "arn:aws:iam::aws:policy/AdministratorAccess"
 # deployed runbooks: runbook -> verify kind
 RUNBOOKS = {"SecLoop-DetachAdminPolicy": "detach_admin", "SecLoop-RestoreCloudTrail": "trail_logging",
-            "SecLoop-DisableAccessKey": "disable_key", "AWSSupport-ContainIAMPrincipal": "contain"}
+            "SecLoop-DisableAccessKey": "disable_key", "AWSSupport-ContainIAMPrincipal": "contain", "SecLoop-IsolateEC2Instance": "isolate_ec2"}
+
+# GuardDuty finding types that describe the same activity as a version-1 rule (CloudTrail rule / scanner / leak report).
+# A finding of one side about the same principal as an open incident of the other side is merged into that incident
+# (no second alert, no second remediation); it is resolved together with the incident.
+GD_OVERLAP = [
+    ("RootCredentialUsage", {"ct:root_usage", "ct:root_access_key"}),
+    ("CloudTrailLoggingDisabled", {"ct:trail_tamper"}),
+    ("LoggingConfigurationModified", {"ct:trail_tamper"}),
+    ("DefenseEvasion:IAMUser", {"ct:trail_tamper", "ct:detector_disable"}),
+    ("Stealth:IAMUser", {"ct:trail_tamper", "ct:detector_disable"}),
+    ("Persistence:IAMUser", {"ct:user_create", "ct:access_key_create", "ct:admin_policy", "ct:bulk_user_create"}),
+    ("PrivilegeEscalation:IAMUser", {"ct:admin_policy", "ct:trust_change", "iam:admin", "iam:other"}),
+    ("ConsoleLoginSuccess", {"ct:console_no_mfa"}),
+    ("InstanceCredentialExfiltration", {"leak:reported", "ct:bulk_user_create"}),
+    ("CredentialAccess:IAMUser", {"leak:reported", "ct:bulk_user_create"}),
+]
+SECLOOP_ROLES = re.compile(r":role/secloop-(console-cfn|console-api|automation|org-automation|org-member|remediation|pipeline|collector|prereq-setup|org-trail-setup)$")
+
+
+def _overlap(gd_type):
+    return set().union(*[rules for key, rules in GD_OVERLAP if key in gd_type]) if gd_type else set()
 
 
 def _rule_of(f):
@@ -23,6 +44,8 @@ def _rule_of(f):
     cid = (f.get("Compliance") or {}).get("SecurityControlId", "")
     if cid.startswith("IAM."):
         return "cspm:" + cid
+    if is_guardduty(f):
+        return "guardduty"
     if f.get("GeneratorId", "").startswith("aws/access-analyzer") or "IAM Access Analyzer" in f.get("ProductName", ""):
         return "aa_unused" if "Unused" in json.dumps(f.get("Types", [])) else "aa_external"
     return "unknown"
@@ -43,6 +66,13 @@ def _suggestion(kind, rid, acct, policy_arn="", key_id=""):
         return f"aws iam update-access-key --user-name {m.group(2)} --access-key-id {key_id} --status Inactive"
     if kind == "trail_logging":
         return f"aws cloudtrail start-logging --name {rid}"
+    if kind == "isolate_ec2" and re.match(r"^i-[0-9a-f]{8,17}$", key_id or ""):
+        return ("aws ssm start-automation-execution --document-name SecLoop-IsolateEC2Instance "
+                f"--parameters '{{\"InstanceId\":[\"{key_id}\"],\"AutomationAssumeRole\":[\"<执行角色 ARN>\"]}}'")
+    if kind == "sg_public" and re.match(r"^sg-[0-9a-f]{8,17}$", rid or ""):
+        return (f"aws ec2 describe-security-group-rules --filters Name=group-id,Values={rid} "
+                "--query \"SecurityGroupRules[?!IsEgress && (CidrIpv4=='0.0.0.0/0' || CidrIpv6=='::/0')].[SecurityGroupRuleId,IpProtocol,FromPort,ToPort]\" "
+                f"--output table   # 确认后撤销不需要的规则：aws ec2 revoke-security-group-ingress --group-id {rid} --security-group-rule-ids <规则 ID>")
     if kind == "contain" and m and m.group(1) in ("user", "role"):
         t = "IAM user" if m.group(1) == "user" else "IAM role"
         return ("aws ssm start-automation-execution --document-name AWSSupport-ContainIAMPrincipal --parameters "
@@ -68,6 +98,12 @@ def _label_rule(f, rule):
         return "aa:unused"
     if rule.startswith("cspm:"):
         return rule.replace(".", "_")   # cspm:IAM.1 -> cspm:IAM_1 (config paths split on ".")
+    if rule == "guardduty":
+        return "gd:" + gd_band(f)       # label table: one row per GuardDuty severity band
+    if rule == "sg_open_world":         # all ports / admin / data store ports vs. web or other ports
+        return "ct:sg_open_world" if pf.get("secloop/portClass") in ("all", "sensitive") else "ct:sg_open_web"
+    if rule == "exposure_public":
+        return "exposure:" + (pf.get("secloop/level") if pf.get("secloop/level") in ("sensitive", "open", "web") else "open")
     return "ct:" + rule
 
 
@@ -76,10 +112,13 @@ def _label(cfg, lrule):
     return labels.get(lrule) or (labels.get("cspm:default") if lrule.startswith("cspm:") else None) or "MEDIUM"
 
 
-def _playbook(cfg, rule):
+def _playbook(cfg, rule, gd_kind=""):
     tokens = {"aa_external": "Access Analyzer 外部访问", "aa_unused": "Access Analyzer 未使用访问", "idc_high_priv": "Identity Center 扫描",
-              "iam_high_priv": "IAM 高权限扫描", "leak_reported": "泄漏报告"}
-    want = rule.split(":", 1)[1] if rule.startswith("cspm:") else tokens.get(rule, "ct:" + rule)
+              "iam_high_priv": "IAM 高权限扫描", "leak_reported": "泄漏报告", "exposure_public": "公网暴露扫描"}
+    if rule == "guardduty":   # GuardDuty playbooks are chosen by the affected resource, the label by severity
+        want = {"iam": "GuardDuty IAM", "ec2": "GuardDuty EC2"}.get(gd_kind, "GuardDuty 其他")
+    else:
+        want = rule.split(":", 1)[1] if rule.startswith("cspm:") else tokens.get(rule, "ct:" + rule)
     for pb in cfg["routing"]["playbooks"]:
         if pb.get("on") and want in [t.strip() for t in pb["match"].split("/")]:
             return pb
@@ -93,12 +132,23 @@ def triage(event, _ctx):
     ref = {"Id": f["Id"], "ProductArn": f["ProductArn"]}
     rule = _rule_of(f)
     res = (f.get("Resources") or [{}])[0]
-    acct = f.get("AwsAccountId", ACCOUNT)
+    acct = finding_account(f)
+    if not in_scope(acct, cfg):   # a Security Hub delegated admin receives the findings of every member account
+        return {"skip": True, "reason": "account not in the organization scope", "account": acct}
     pf = f.get("ProductFields", {})
     lrule = _label_rule(f, rule)
     label = _label(cfg, lrule)
     policy_arn = pf.get("secloop/policyArn", "")
-    incident_key = sha256(f.get("GeneratorId"), res.get("Id"), acct)
+    incident_key = incident_key_of(f)
+    gd = gd_context(f) if rule == "guardduty" else None
+    resource = gd["resource"] if gd else res.get("Id", "")
+    # correlation with the other source about the same IAM principal (GuardDuty <-> version-1 rules, see GD_OVERLAP)
+    if gd:
+        principal, corr, source = gd["principal"], _overlap(gd["type"]), "guardduty"
+    else:
+        principal = principal_of(pf.get("secloop/actor", "")) if pf.get("secloop/source") == "ct_detect" else resource
+        corr, source = {lrule}, "secloop"
+    principal_key = sha256("principal", acct, principal) if principal.startswith("arn:aws:iam::") and corr else ""
 
     # dedupe: one open incident per (generator, resource, account)
     tbl, upd = incidents(), f.get("UpdatedAt", now_iso())
@@ -111,25 +161,47 @@ def triage(event, _ctx):
         if not realert:
             return {"skip": True, "reason": "duplicate of open incident", "incident_key": incident_key}
 
+    # merge into an open incident of the other source about the same principal and the same activity (unless this one is more severe)
+    if principal_key:
+        hits = tbl.query(IndexName="principal", KeyConditionExpression=Key("principal_key").eq(principal_key)).get("Items", [])
+        for h in hits:
+            if (h.get("status") != "open" or h.get("source", "secloop") == source or h["incident_key"] == incident_key
+                    or not (set(h.get("corr") or []) & corr) or (h.get("priority") in LEVELS and LEVELS.index(label) < LEVELS.index(h["priority"]))):
+                continue
+            rel = {"id": ref["Id"], "product_arn": ref["ProductArn"], "source": source, "rule": lrule}
+            tbl.update_item(Key={"incident_key": h["incident_key"]},
+                            UpdateExpression="SET occurrences = occurrences + :one, last_seen = :t, related = list_append(if_not_exists(related, :e), :r)",
+                            ExpressionAttributeValues={":one": 1, ":t": upd, ":e": [], ":r": [rel]})
+            update_finding(ref, note=f"[SecLoop] 与事件 {h['incident_key'][:12]}（{h.get('rule', '')}：{h.get('title', '')[:120]}）合并："
+                                     "同一身份的同一类活动，已在该事件中处理", workflow="NOTIFIED",
+                           fields={"secloop_incident": h["incident_key"], "secloop_rule": lrule, "secloop_merged": "true"})
+            audit("correlation", {"incident_key": h["incident_key"], "merged_finding": rel, "principal": principal})
+            return {"skip": True, "reason": "merged into a correlated incident", "incident_key": h["incident_key"]}
+
     # remediation: matched playbook
-    pb = _playbook(cfg, rule)
+    pb = _playbook(cfg, rule, gd["kind"] if gd else "")
     remediation = {"action": "NONE", "executable": False, "note": "无匹配剧本"}
     if pb:
         need_approval = pb["approval"] != "auto"
         deployed = pb.get("runbook") in RUNBOOKS
         kind_rb = RUNBOOKS.get(pb.get("runbook"))
+        key_id = gd["access_key_id"] if gd else pf.get("secloop/accessKeyId", "")
         info_ok = (kind_rb != "detach_admin" or policy_arn.startswith("arn:aws:iam::")) and \
-                  (kind_rb != "disable_key" or bool(pf.get("secloop/accessKeyId"))) and \
-                  (kind_rb != "contain" or re.match(r"arn:aws:iam::\d+:(user|role)/", res.get("Id", "")) is not None)
+                  (kind_rb != "disable_key" or bool(key_id)) and \
+                  (kind_rb != "contain" or (re.match(r"arn:aws:iam::\d+:(user|role)/", resource) is not None
+                                            and not re.search(r":role/(aws-service-role/|AWSServiceRoleFor)", resource))) and \
+                  (kind_rb != "isolate_ec2" or bool(gd and gd["instance_id"]))
         auto = pb["action"].startswith("AUTO_")
         executable = auto and deployed and info_ok
         monitor = org_monitor_only(cfg)
-        suggestion = _suggestion(kind_rb, res.get("Id", ""), acct, policy_arn, pf.get("secloop/accessKeyId", "")) if deployed else ""
+        suggestion = _suggestion(kind_rb, resource, acct, policy_arn, (gd["instance_id"] if kind_rb == "isolate_ec2" else key_id)) if deployed else ""
+        if rule in ("sg_open_world", "exposure_public"):   # notify only: a person decides which public rules are intended
+            suggestion = _suggestion("sg_public", pf.get("secloop/groupId", ""), acct)
         if monitor and executable:
             executable = False
         note = "" if executable else ("仅监测模式：不执行处置，见建议" if monitor and auto and deployed and info_ok
                                       else "Runbook 未部署，降级为通知" if auto and not deployed
-                                      else "缺少处置所需信息（内联策略 / 无访问密钥 ID / 非 IAM 用户或角色），降级为通知" if auto and not info_ok
+                                      else "缺少处置所需信息（内联策略 / 无访问密钥 ID / 非 IAM 用户或角色 / 服务关联角色或根用户 / 无实例 ID），降级为通知" if auto and not info_ok
                                       else "非自动处置动作")
         remediation = {"playbook": pb["id"], "action": pb["action"], "runbook": pb.get("runbook", ""), "rollback": pb.get("rollback", ""),
                        "verify": pb.get("verify", ""), "approval_required": need_approval, "executable": executable, "note": note,
@@ -137,25 +209,30 @@ def triage(event, _ctx):
 
     ag = cfg["analysis"]["agent"]
     investigate = bool(ag.get("agentSpaceId") and label == "HIGH"
-                       and pf.get("secloop/source") in ("ct_detect", "leak_report"))
+                       and (pf.get("secloop/source") in ("ct_detect", "leak_report") or bool(gd)))
+    self_caused = bool(gd and SECLOOP_ROLES.search(gd["principal"]))   # e.g. SecLoop itself stopped a trail while disabling organization mode
     when = (cfg["notify"].get("rules", {}).get(lrule) or {}).get("when") or ("digest" if label == "LOW" else "immediate")
     name_of = next((x for x in cfg["risk"]["labels"] if x == lrule), lrule)
     decision = {
         "skip": False, "finding_ref": ref, "incident_key": incident_key, "rule": rule, "label_rule": name_of,
-        "title": f.get("Title", ""), "account": acct, "region": f.get("Region", REGION), "resource": res.get("Id", ""),
-        "resource_type": res.get("Type", ""), "actor": pf.get("secloop/actor", ""), "policy_arn": policy_arn,
-        "access_key_id": pf.get("secloop/accessKeyId", ""),
+        "title": f.get("Title", ""), "account": acct, "region": f.get("Region", REGION), "resource": resource,
+        "resource_type": (gd or {}).get("resource_type") or res.get("Type", ""), "actor": pf.get("secloop/actor", "") or (gd or {}).get("principal", ""), "policy_arn": policy_arn,
+        "access_key_id": (gd["access_key_id"] if gd else pf.get("secloop/accessKeyId", "")),
+        "instance_id": (gd or {}).get("instance_id", ""), "gd_type": (gd or {}).get("type", ""), "self_caused": self_caused,
         "leak": {k.split("/")[1]: v for k, v in pf.items() if k in ("secloop/since", "secloop/lookbackMinutes", "secloop/firstEventTime", "secloop/createdUsers", "secloop/count")},
         "priority": label, "remediation": remediation, "investigate": investigate,
         "alert": {"when": when},
     }
     tbl.put_item(Item={"incident_key": incident_key, "status": "open", "priority": label, "occurrences": 1, "first_seen": upd,
                        "last_seen": upd, "finding_id": ref["Id"], "product_arn": ref["ProductArn"], "title": decision["title"],
-                       "rule": lrule, "alert_when": when, "asff": json.dumps(archive_snapshot(f), ensure_ascii=False, default=str)[:300000], "decision": json.dumps(decision, ensure_ascii=False)})
+                       "rule": lrule, "alert_when": when, "asff": json.dumps(archive_snapshot(f), ensure_ascii=False, default=str)[:300000],
+                       "decision": json.dumps(decision, ensure_ascii=False), "source": source,
+                       **({"principal_key": principal_key, "corr": sorted(corr)} if principal_key else {})})
     act = (f"{remediation['action']} {remediation.get('runbook', '')}" + ("（需审批）" if remediation.get("approval_required") else "")) \
         if remediation.get("executable") else f"通知（{remediation.get('note') or '无自动处置'}）"
     lvname = cfg["risk"]["levels"][label]["label"]
-    note = f"[SecLoop] 标签：{lvname}（规则 {lrule}）· 处置 {act}" + (" · DevOps Agent 调查" if investigate else "")
+    note = (f"[SecLoop] 标签：{lvname}（规则 {lrule}）· 处置 {act}" + (" · DevOps Agent 调查" if investigate else "")
+            + (" · 可能由 SecLoop 自身操作产生" if self_caused else ""))
     update_finding(ref, note=note, workflow="NOTIFIED", severity=label,
                    fields={"secloop_incident": incident_key, "secloop_label": label, "secloop_rule": lrule, "secloop_route": remediation["action"]})
     audit("analysis_verdict", {"incident_key": incident_key, "finding_ref": {"id": ref["Id"], "updated_at": upd}, "label": label, "label_rule": lrule, "rule": rule})
@@ -359,6 +436,10 @@ def _runbook_params(d):
                 "BackupS3BucketName": [acct_client("ssm", acct).get_parameter(Name="/secloop-org/contain-backup-bucket")["Parameter"]["Value"]
                                        if member else os.environ["CONTAIN_BACKUP_BUCKET"]],
                 "BackupS3BucketAccess": [_automation_role(d)], "TagIdentifier": ["Key=secloop,Value=contained"]}
+    if rb == "SecLoop-IsolateEC2Instance":
+        if not re.match(r"^i-[0-9a-f]{8,17}$", d.get("instance_id") or ""):
+            raise ValueError("no EC2 instance ID in the finding")
+        return {"InstanceId": [d["instance_id"]], "Snapshot": ["true"]}
     raise ValueError(f"runbook {rb} not deployed")
 
 
@@ -426,9 +507,28 @@ def verify(e, _ctx):
         deny = any(st.get("Effect") == "Deny" for doc in docs for st in (doc.get("Statement") if isinstance(doc.get("Statement"), list) else [doc.get("Statement", {})]))
         passed = deny and not active and not console
         detail = f"拒绝策略={'有' if deny else '无'}；活动访问密钥 {len(active)}；控制台登录={'有' if console else '无'}"
+    elif RUNBOOKS.get(rb) == "isolate_ec2":
+        inst = acct_client("ec2", acct).describe_instances(InstanceIds=[d["instance_id"]])["Reservations"][0]["Instances"][0]
+        groups = [[g["GroupName"] for g in eni["Groups"]] for eni in inst["NetworkInterfaces"]]
+        passed = bool(groups) and all(g == ["secloop-isolation"] for g in groups)
+        detail = f"实例 {d['instance_id']} 各网卡安全组：{groups}"
     audit("verification", {"incident_key": d["incident_key"], "finding_ref": d["finding_ref"], "recheck": rb, "result": "passed" if passed else "failed",
                            "detail": detail})
     return {"passed": passed, "detail": detail}
+
+
+def _resolve_related(d, item, note):
+    """The incident's own GuardDuty finding and the findings merged into it (correlation) are resolved with it."""
+    if "/product/aws/guardduty" in d["finding_ref"]["ProductArn"]:
+        archive_guardduty(d["finding_ref"]["Id"])
+    for rel in item.get("related") or []:
+        ref = {"Id": rel["id"], "ProductArn": rel["product_arn"]}
+        try:
+            update_finding(ref, note=note, workflow="RESOLVED")
+        except Exception as x:  # noqa: BLE001 - the merged finding may be gone; the incident itself is closed
+            log.warning("could not resolve merged finding %s: %s", rel["id"], x)
+        if rel.get("source") == "guardduty":
+            archive_guardduty(rel["id"])
 
 
 def close(e, _ctx):
@@ -437,8 +537,10 @@ def close(e, _ctx):
     v = e.get("verification") or {}
     if outcome == "remediated" and v.get("passed"):
         update_finding(d["finding_ref"], note=f"[SecLoop] 已处置并复测通过：{d['remediation']['runbook']}；{v.get('detail', '')}", workflow="RESOLVED")
-        snap = (incidents().get_item(Key={"incident_key": d["incident_key"]}).get("Item") or {}).get("asff")
+        item = incidents().get_item(Key={"incident_key": d["incident_key"]}).get("Item") or {}
+        snap = item.get("asff")
         archive_own_finding(d["finding_ref"], "PASSED", snapshot=json.loads(snap) if snap else None)
+        _resolve_related(d, item, f"[SecLoop] 随事件 {d['incident_key'][:12]} 一并处置完成并复测通过")
         status = "closed"
         _publish(d, "result", f"处置完成，复测通过：{v.get('detail', '')}")
     elif outcome == "remediated":
@@ -481,7 +583,7 @@ def loop_failure(e, _ctx):
     err = e.get("error", {})
     f = e.get("finding")
     if f and not e.get("decision"):  # failure caught at the top level: mark the incident failed so a repeat detection reopens it
-        key = sha256(f.get("GeneratorId"), (f.get("Resources") or [{}])[0].get("Id"), f.get("AwsAccountId", ACCOUNT))
+        key = sha256(f.get("GeneratorId"), (f.get("Resources") or [{}])[0].get("Id"), finding_account(f))
         try:
             incidents().update_item(Key={"incident_key": key}, UpdateExpression="SET #s = :s REMOVE approval_token",
                                     ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":s": "failed"},
@@ -489,7 +591,7 @@ def loop_failure(e, _ctx):
         except Exception:  # noqa: BLE001 - reporting must not fail
             log.exception("could not mark incident %s failed", key)
         audit("incident_close", {"incident_key": key, "outcome": "failed", "error": err.get("Error", "")})
-        e = dict(e, decision={"incident_key": key, "priority": "MEDIUM", "title": f.get("Title", "闭环执行失败"), "account": f.get("AwsAccountId", ACCOUNT),
+        e = dict(e, decision={"incident_key": key, "priority": "MEDIUM", "title": f.get("Title", "闭环执行失败"), "account": finding_account(f),
                               "region": f.get("Region", REGION), "resource": (f.get("Resources") or [{}])[0].get("Id", "-"),
                               "remediation": {"action": "-"}, "alert": {"when": "immediate"}})
     d = e.get("decision") or {"incident_key": "unknown", "priority": "MEDIUM", "title": "闭环执行失败", "account": ACCOUNT, "region": REGION,

@@ -27,10 +27,10 @@ function Param({cfg, edit, sid, p}) {
 }
 
 export default function Sources({cfg, edit, updateBtn}) {
-  const on = cfg.ingestion.sources, list = M.SOURCES.filter(s => s.L === 1);
+  const on = cfg.ingestion.sources, list = M.SOURCES.filter(s => s.L === 1 && !s.threat), threat = M.SOURCES.filter(s => s.L === 1 && s.threat);
   const ct = M.CT_RULES.filter(r => M.DEPLOYED_CT_RULES.includes(r.id));
   const ctp = cfg.ingestion.params.ct_detect;
-  return <ContentLayout header={<Header variant="h1" actions={updateBtn} description="身份与访问管理的信号来源，所有发现汇聚到 Security Hub。">信号来源</Header>}>
+  return <ContentLayout header={<Header variant="h1" actions={updateBtn} description="身份与访问管理、威胁检测的信号来源，所有发现汇聚到 Security Hub。">信号来源</Header>}>
     <SpaceBetween size="l">
       <Table variant="container" header={<Header variant="h2" counter={`(${list.filter(s => on[s.id]).length}/${list.length})`}>身份与访问管理</Header>}
         items={list} trackBy="id" wrapLines columnDefinitions={[
@@ -39,6 +39,12 @@ export default function Sources({cfg, edit, updateBtn}) {
           {id: "params", header: "设置", width: 260, cell: s => on[s.id] && s.params ? <SpaceBetween size="xs">{s.params.filter(p => p[2] !== "note").map(p => <Param key={p[0]} cfg={cfg} edit={edit} sid={s.id} p={p} />)}</SpaceBetween> : <Muted>—</Muted>},
         ]} />
       {on.cspm_iam && !on.config && <Alert type="error">IAM.x 控制项依赖 Config 记录。</Alert>}
+      <Table variant="container" header={<Header variant="h2" description="标签按 GuardDuty 严重度映射（“风险等级”页）；与 CloudTrail 规则重复的身份类发现会合并到同一事件">威胁检测</Header>}
+        items={threat} trackBy="id" wrapLines columnDefinitions={[
+          {id: "on", header: "启用", width: 90, cell: s => <Toggle checked={!!on[s.id]} ariaLabel={s.name} onChange={({detail}) => edit(c => { c.ingestion.sources[s.id] = detail.checked; })} />},
+          {id: "name", header: "来源", cell: s => <SpaceBetween size="xxxs"><b>{s.name}</b><Muted>{s.desc}</Muted></SpaceBetween>},
+          {id: "params", header: "设置", width: 260, cell: s => on[s.id] && s.params ? <SpaceBetween size="xs">{s.params.map(p => <Param key={p[0]} cfg={cfg} edit={edit} sid={s.id} p={p} />)}</SpaceBetween> : <Muted>—</Muted>},
+        ]} />
       <Container header={<Header variant="h2" description="IAM 高权限扫描、Identity Center 高权限分配扫描和“授予高权限策略”规则共用">高权限策略清单</Header>}>
         <ColumnLayout columns={2}>
           <FormField label="托管策略 ARN" description="每行或用逗号分隔一个">

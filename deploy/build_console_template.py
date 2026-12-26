@@ -73,7 +73,8 @@ R["WebClient"] = {"Type": "AWS::Cognito::UserPoolClient", "Properties": {
 # ---------------------------------------------------------------- CloudFormation service role: only what the main stack's resources need
 # Actions come from the CloudFormation resource handlers of each resource type; resources are scoped to the stack's secloop-* names.
 A = lambda arn: sub(arn.replace("{R}", "${AWS::Region}").replace("{A}", "${AWS::AccountId}"))   # noqa: E731
-BOUNDARY_ARN = A("arn:aws:iam::{A}:policy/secloop-role-boundary")
+BOUNDARY_ARN = A("arn:aws:iam::{A}:policy/secloop-permissions-boundary")   # its own stack, deployed by deploy/deploy.sh only
+OLD_BOUNDARY_ARN = A("arn:aws:iam::{A}:policy/secloop-role-boundary")        # earlier versions kept the boundary in the main stack
 SECLOOP_ROLES = A("arn:aws:iam::{A}:role/secloop-*")
 CFN_STATEMENTS = [
     # IAM roles: only secloop-* roles that carry the boundary; the boundary policy itself is read-only to this role
@@ -87,11 +88,14 @@ CFN_STATEMENTS = [
         "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole",
         "iam:UpdateRole", "iam:UpdateRoleDescription", "iam:UpdateAssumeRolePolicy", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:DeleteRole"]},
     {"Sid": "BoundaryRead", "Effect": "Allow", "Resource": BOUNDARY_ARN, "Action": ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:ListEntitiesForPolicy"]},
+    # migration: the main stack of an earlier version owned the old boundary; removing it from the main stack deletes it (deleting cannot escalate)
+    {"Sid": "OldBoundaryCleanup", "Effect": "Allow", "Resource": OLD_BOUNDARY_ARN, "Action": [
+        "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:ListEntitiesForPolicy", "iam:DeletePolicyVersion", "iam:DeletePolicy"]},
     {"Sid": "PassSecLoopRoles", "Effect": "Allow", "Action": "iam:PassRole", "Resource": SECLOOP_ROLES,
      "Condition": {"StringEquals": {"iam:PassedToService": ["lambda.amazonaws.com", "states.amazonaws.com", "events.amazonaws.com", "ssm.amazonaws.com"]}}},
     {"Sid": "PassConfigRole", "Effect": "Allow", "Action": "iam:PassRole", "Resource": A("arn:aws:iam::{A}:role/aws-service-role/config.amazonaws.com/*")},
     {"Sid": "ServiceLinkedRoles", "Effect": "Allow", "Action": ["iam:CreateServiceLinkedRole", "iam:GetRole"],
-     "Resource": [A(f"arn:aws:iam::{{A}}:role/aws-service-role/{svc}/*") for svc in ("access-analyzer.amazonaws.com", "cloudtrail.amazonaws.com", "config.amazonaws.com")]},
+     "Resource": [A(f"arn:aws:iam::{{A}}:role/aws-service-role/{svc}/*") for svc in ("access-analyzer.amazonaws.com", "cloudtrail.amazonaws.com", "config.amazonaws.com", "guardduty.amazonaws.com", "malware-protection.guardduty.amazonaws.com")]},
     {"Sid": "Lambda", "Effect": "Allow", "Resource": A("arn:aws:lambda:{R}:{A}:function:secloop-*"), "Action": [
         "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode",
         "lambda:UpdateFunctionConfiguration", "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags", "lambda:PublishVersion",
@@ -141,17 +145,24 @@ CFN_STATEMENTS = [
     {"Sid": "SecurityHub", "Effect": "Allow", "Resource": A("arn:aws:securityhub:{R}:{A}:hub/default"), "Action": [
         "securityhub:EnableSecurityHub", "securityhub:DescribeHub", "securityhub:UpdateSecurityHubConfiguration", "securityhub:TagResource",
         "securityhub:UntagResource", "securityhub:ListTagsForResource"]},
-    {"Sid": "CloudTrail", "Effect": "Allow", "Resource": A("arn:aws:cloudtrail:{R}:{A}:trail/secloop-*"), "Action": [
+    # an organization trail created by a delegated administrator is owned by the management account
+    {"Sid": "CloudTrail", "Effect": "Allow", "Resource": [A("arn:aws:cloudtrail:{R}:{A}:trail/secloop-*"), A("arn:aws:cloudtrail:{R}:*:trail/secloop-org-trail")], "Action": [
         "cloudtrail:CreateTrail", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail", "cloudtrail:GetTrail", "cloudtrail:GetTrailStatus", "cloudtrail:StartLogging",
         "cloudtrail:StopLogging", "cloudtrail:GetEventSelectors", "cloudtrail:PutEventSelectors", "cloudtrail:GetInsightSelectors", "cloudtrail:PutInsightSelectors",
         "cloudtrail:GetEventConfiguration", "cloudtrail:PutEventConfiguration", "cloudtrail:AddTags", "cloudtrail:RemoveTags", "cloudtrail:ListTags"]},
+    # GuardDuty prerequisite: the stack only creates a detector when the Region has none (DeletionPolicy Retain: never deleted by the stack)
+    {"Sid": "GuardDuty", "Effect": "Allow", "Resource": A("arn:aws:guardduty:{R}:{A}:detector/*"), "Action": [
+        "guardduty:CreateDetector", "guardduty:GetDetector", "guardduty:UpdateDetector", "guardduty:TagResource", "guardduty:UntagResource",
+        "guardduty:ListTagsForResource"]},
+    {"Sid": "GuardDutyCreate", "Effect": "Allow", "Resource": "*", "Action": ["guardduty:CreateDetector", "guardduty:ListDetectors"]},   # no ARN before the detector exists
     {"Sid": "AccessAnalyzer", "Effect": "Allow", "Resource": A("arn:aws:access-analyzer:{R}:{A}:analyzer/secloop-*"), "Action": [
         "access-analyzer:CreateAnalyzer", "access-analyzer:DeleteAnalyzer", "access-analyzer:GetAnalyzer", "access-analyzer:UpdateAnalyzer",
         "access-analyzer:ListArchiveRules", "access-analyzer:CreateArchiveRule", "access-analyzer:UpdateArchiveRule", "access-analyzer:DeleteArchiveRule",
         "access-analyzer:TagResource", "access-analyzer:UntagResource"]},
-    {"Sid": "StackSet", "Effect": "Allow", "Resource": [A("arn:aws:cloudformation:{R}:{A}:stackset/secloop-org-member:*"),
-                                                       A("arn:aws:cloudformation:{R}:{A}:stackset-target/secloop-org-member:*"),
-                                                       A("arn:aws:cloudformation::{A}:stackset-target/secloop-org-member:*"),   # instance ARNs carry no region
+    # a StackSet created by a delegated administrator belongs to the management account: the account part is "*" (name stays fixed)
+    {"Sid": "StackSet", "Effect": "Allow", "Resource": [A("arn:aws:cloudformation:{R}:*:stackset/secloop-org-member:*"),
+                                                       A("arn:aws:cloudformation:{R}:*:stackset-target/secloop-org-member:*"),
+                                                       "arn:aws:cloudformation::*:stackset-target/secloop-org-member:*",   # instance ARNs carry no region
                                                        "arn:aws:cloudformation:*::type/resource/*"], "Action": [
         "cloudformation:CreateStackSet", "cloudformation:UpdateStackSet", "cloudformation:DeleteStackSet", "cloudformation:DescribeStackSet",
         "cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances", "cloudformation:DeleteStackInstances", "cloudformation:DescribeStackInstance",
@@ -191,7 +202,11 @@ R["ApiRole"] = {"Type": "AWS::IAM::Role", "Properties": {"RoleName": "secloop-co
         {"Effect": "Allow", "Action": ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:UpdateStack"], "Resource": MAIN_STACK_ARN},
         {"Effect": "Allow", "Action": "iam:PassRole", "Resource": att("CfnRole", "Arn"), "Condition": {"StringEquals": {"iam:PassedToService": "cloudformation.amazonaws.com"}}},
         {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": sub("arn:aws:s3:::${CodeBucket}/templates/*")},
-        {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-console-api")},
+        # public exposure page: read the latest scan, start a scan (SecLoopAdmin, checked in the API)
+        {"Effect": "Allow", "Action": "s3:GetObject", "Resource": sub("arn:aws:s3:::${CodeBucket}/exposure/latest.json")},
+        {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-exposure-scanner")},
+        {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": [sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-console-api"),
+                                                                             sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-org-standards")]},
         {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": sub("arn:aws:s3:::${CodeBucket}"), "Condition": {"StringLike": {"s3:prefix": "templates/*"}}},
         {"Effect": "Allow", "Action": ["s3:PutObject"], "Resource": sub("arn:aws:s3:::${AuditBucket}/${AuditPrefix}*")},
         {"Effect": "Allow", "Action": ["appconfig:StartConfigurationSession", "appconfig:GetLatestConfiguration"],
@@ -202,19 +217,31 @@ R["ApiRole"] = {"Type": "AWS::IAM::Role", "Properties": {"RoleName": "secloop-co
         # organization mode (used only by POST /api/org, which checks the SecLoopAdmin group and that this is the management account)
         {"Effect": "Allow", "Action": ["organizations:DescribeOrganization", "organizations:ListAccounts", "organizations:ListRoots",
             "organizations:ListAWSServiceAccessForOrganization", "organizations:ListDelegatedAdministrators", "organizations:DescribeAccount",
+            "organizations:ListDelegatedServicesForAccount", "cloudtrail:ListTrails",
             "securityhub:ListOrganizationAdminAccounts", "cloudformation:DescribeOrganizationsAccess", "cloudformation:ListStackInstances",
             "access-analyzer:ListAnalyzers", "cloudtrail:DescribeTrails"], "Resource": "*"},   # read-only
         {"Effect": "Allow", "Action": ["organizations:EnableAWSServiceAccess", "organizations:RegisterDelegatedAdministrator"], "Resource": "*",
-         "Condition": {"StringEquals": {"organizations:ServicePrincipal": ["access-analyzer.amazonaws.com", "securityhub.amazonaws.com", "cloudtrail.amazonaws.com"]}}},
+         "Condition": {"StringEquals": {"organizations:ServicePrincipal": ["access-analyzer.amazonaws.com", "securityhub.amazonaws.com", "cloudtrail.amazonaws.com",
+                                                                          "guardduty.amazonaws.com"]}}},
+        # management-account deployment: make this account the GuardDuty administrator (no resource type in IAM)
+        {"Effect": "Allow", "Action": "guardduty:EnableOrganizationAdminAccount", "Resource": "*"},
+        {"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy"], "Resource": sub("arn:aws:s3:::secloop-org-trail-${AWS::AccountId}-${AWS::Region}")},   # reuse the retained trail bucket / policy
+        {"Effect": "Allow", "Action": ["guardduty:ListDetectors", "guardduty:ListOrganizationAdminAccounts",
+                                       "ce:GetCostAndUsage", "ce:GetCostForecast"], "Resource": "*"},   # read-only; no resource type in IAM
+        {"Effect": "Allow", "Action": ["guardduty:CreateMembers", "guardduty:ListMembers", "guardduty:UpdateOrganizationConfiguration",
+                                       "guardduty:DescribeOrganizationConfiguration", "guardduty:DisassociateMembers", "guardduty:DeleteMembers"],
+         "Resource": sub("arn:aws:guardduty:${AWS::Region}:${AWS::AccountId}:detector/*")},
         {"Effect": "Allow", "Action": ["securityhub:EnableOrganizationAdminAccount", "securityhub:DescribeOrganizationConfiguration",
-            "securityhub:UpdateOrganizationConfiguration", "securityhub:CreateMembers", "securityhub:ListMembers"],
+            "securityhub:UpdateOrganizationConfiguration", "securityhub:CreateMembers", "securityhub:ListMembers",
+            "securityhub:DisassociateMembers", "securityhub:DeleteMembers"],
          "Resource": sub("arn:aws:securityhub:${AWS::Region}:${AWS::AccountId}:hub/default")},
         # trusted access for StackSets; ActivateOrganizationsAccess has no resource type in IAM
         {"Effect": "Allow", "Action": "cloudformation:ActivateOrganizationsAccess", "Resource": "*"},
         {"Effect": "Allow", "Action": "iam:GetRole", "Resource": [sub("arn:aws:iam::${AWS::AccountId}:role/aws-service-role/*"),
                                                                    sub("arn:aws:iam::${AWS::AccountId}:role/AWSServiceRoleFor*")]},
         {"Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": [sub(f"arn:aws:iam::${{AWS::AccountId}}:role/aws-service-role/{svc}/*") for svc in (
-            "stacksets.cloudformation.amazonaws.com", "member.org.stacksets.cloudformation.amazonaws.com", "securityhub.amazonaws.com", "access-analyzer.amazonaws.com")]}]}}]}}
+            "stacksets.cloudformation.amazonaws.com", "member.org.stacksets.cloudformation.amazonaws.com", "securityhub.amazonaws.com", "access-analyzer.amazonaws.com",
+            "guardduty.amazonaws.com")]}]}}]}}
 # CloudFormation reads the template object with the caller's credentials; the service role also needs the code package
 CFN_STATEMENTS.append({"Sid": "CodePackage", "Effect": "Allow", "Action": ["s3:GetObject"], "Resource": sub("arn:aws:s3:::${CodeBucket}/*")})
 _chunks = [[]]
@@ -233,7 +260,8 @@ R["ApiFn"] = {"Type": "AWS::Lambda::Function", "Properties": {
     "FunctionName": "secloop-console-api", "Runtime": "python3.13", "Handler": "handlers.console_api", "Timeout": 300, "MemorySize": 512,   # API requests are cut at 30 s by API Gateway; the async organization task uses the rest
     "Role": att("ApiRole", "Arn"), "Code": {"S3Bucket": ref("CodeBucket"), "S3Key": ref("CodeKey")},
     "Environment": {"Variables": {"MAIN_STACK": MAIN_STACK, "CFN_ROLE_ARN": att("CfnRole", "Arn"), "ACCOUNT_ID": ref("AWS::AccountId"),
-                                  "AUDIT_BUCKET": ref("AuditBucket"), "AUDIT_PREFIX": ref("AuditPrefix"), "INCIDENTS_TABLE": ref("IncidentsTable")}}}}
+                                  "AUDIT_BUCKET": ref("AuditBucket"), "AUDIT_PREFIX": ref("AuditPrefix"), "INCIDENTS_TABLE": ref("IncidentsTable"),
+                                  "ARTIFACTS_BUCKET": ref("CodeBucket")}}}}
 R["ApiFnLogs"] = {"Type": "AWS::Logs::LogGroup", "DeletionPolicy": "Delete", "Properties": {"LogGroupName": "/aws/lambda/secloop-console-api", "RetentionInDays": 30}}
 R["Api"] = {"Type": "AWS::ApiGatewayV2::Api", "Properties": {"Name": "secloop-console", "ProtocolType": "HTTP"}}
 R["ApiAuthorizer"] = {"Type": "AWS::ApiGatewayV2::Authorizer", "Properties": {
