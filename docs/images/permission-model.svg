@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2028" viewBox="0 0 1400 2028">
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2744" viewBox="0 0 1400 2744" data-base-height="2028">
 <defs><marker id="m-0972d3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0972d3"/></marker><marker id="m-d91515" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d91515"/></marker><marker id="m-037f0c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#037f0c"/></marker><marker id="m-5f6b7a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5f6b7a"/></marker><marker id="m-7d4bc1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d4bc1"/></marker></defs>
-<rect width="1400" height="2028" fill="#ffffff"/>
+<rect width="1400" height="2744" fill="#ffffff"/>
 <text x="20" y="30" font-size="20" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">SecLoop 权限模型</text>
-<text x="20" y="52" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">A. 组织模式：部署在独立安全账号（推荐）  ·  B. 组织模式：部署在管理账号  ·  C. 单账号  ·  D. 各资源由谁创建</text>
+<text x="20" y="52" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">A. 组织模式：部署在独立安全账号（推荐）  ·  B. 组织模式：部署在管理账号  ·  C. 单账号  ·  D. 各资源由谁创建  ·  E. 组织授权命令与服务关联角色</text>
 <rect x="20" y="66" width="660" height="150" rx="6" fill="#f4f4f4" stroke="#5f6b7a" stroke-width="1.2"/>
 <text x="30" y="84" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">人员与凭证</text>
 <text x="30" y="101" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">部署者：SecLoop 所在账号的管理员凭证，运行 deploy.sh / deploy-console.sh（唯一能修改权限边界的路径）</text>
@@ -185,7 +185,7 @@
 <text x="710" y="1536" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">运行时角色同 A（都带权限边界）</text>
 <text x="710" y="1553" font-size="11.5" font-weight="normal" fill="#414d5c" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">读写只限本账号；处置只通过列出的 Runbook；本账号若是其他账号的 Security Hub 管理员，其他账号的发现被忽略</text>
 <line x1="20" y1="1630" x2="1380" y2="1630" stroke="#d1d5db" stroke-width="1"/>
-<text x="20" y="1660" font-size="17" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">D. 各资源由谁创建</text>
+<text x="20" y="1660" font-size="17" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">D. 各资源由谁创建  ·  E. 组织授权命令与服务关联角色</text>
 <text x="20" y="1680" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈 = deploy.sh 部署的 secloop 栈；控制台 = SecLoopAdmin 在“组织管理”页操作（secloop-console-api）；服务 = AWS 服务自己在成员账号开启</text>
 <rect x="20" y="1696" width="470" height="28" fill="#e9ebed" stroke="#d1d5db"/>
 <text x="28" y="1715" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">资源</text>
@@ -275,4 +275,114 @@
 <text x="708" y="1995" font-size="11.5" font-weight="normal" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">不覆盖（StackSet 不部署到管理账号）</text>
 <rect x="1040" y="1976" width="340" height="28" fill="#fafafa" stroke="#d1d5db"/>
 <text x="1048" y="1995" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">主栈覆盖</text>
+<g id="part-e">
+<line x1="20" y1="2038" x2="1380" y2="2038" stroke="#d1d5db" stroke-width="1"/>
+<text x="20" y="2068" font-size="17" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">E. 组织授权命令与由此产生的服务关联角色</text>
+<text x="20" y="2088" font-size="12" font-weight="normal" fill="#5f6b7a" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">服务关联角色只能由对应的 AWS 服务扮演，任何账号的 IAM 用户 / 角色都不能扮演；标“可能”的行取决于账号当时的状态，以 AWS 文档为准</text>
+<rect x="20" y="2104" width="400" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="28" y="2123" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">命令 / 后续部署</text>
+<rect x="420" y="2104" width="440" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="428" y="2123" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">作用</text>
+<rect x="860" y="2104" width="520" height="28" fill="#e9ebed" stroke="#d1d5db"/>
+<text x="868" y="2123" font-size="12.5" font-weight="bold" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">由此创建的服务关联角色（SLR）与用途</text>
+<rect x="20" y="2132" width="1360" height="26" fill="#f2f8fd" stroke="#d1d5db"/>
+<text x="28" y="2150" font-size="12" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">org-bootstrap.sh（在管理账号运行）</text>
+<rect x="20" y="2158" width="400" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2177" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">cloudformation activate-organizations-access</text>
+<rect x="420" y="2158" width="440" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2177" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">开启 StackSets 组织可信访问（服务托管 StackSet 的前提）</text>
+<rect x="860" y="2158" width="520" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2177" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">管理账号：AWSServiceRoleForCloudFormationStackSetsOrgAdmin —— 只读组织结构；是成</text>
+<text x="868" y="2193" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">员账号 stacksets-exec-* 唯一信任的主体</text>
+<rect x="20" y="2202" width="400" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2221" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">organizations enable-aws-service-access ×4（Security Hub、</text>
+<text x="28" y="2237" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Access Analyzer、CloudTrail、GuardDuty）</text>
+<rect x="420" y="2202" width="440" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2221" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">各服务的组织可信访问</text>
+<rect x="860" y="2202" width="520" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2221" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">通常不立即创建；服务在账号中首次使用对应功能时创建（见下方“后续”行）</text>
+<rect x="20" y="2246" width="400" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2265" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">organizations register-delegated-administrator（StackSets）</text>
+<rect x="420" y="2246" width="440" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2265" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号成为 StackSets 委派管理员：可创建部署到成员账号的服务托管</text>
+<text x="428" y="2281" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">StackSet（CallAs=DELEGATED_ADMIN）</text>
+<rect x="860" y="2246" width="520" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2265" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">无</text>
+<rect x="20" y="2290" width="400" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2309" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">securityhub enable-organization-admin-account</text>
+<rect x="420" y="2290" width="440" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2309" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号成为 Security Hub 管理员（按区域）：可加入成员、设置自动开启；不</text>
+<text x="428" y="2325" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">开启成员账号</text>
+<rect x="860" y="2290" width="520" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2309" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号尚未开启 Security Hub 时可能随之开启并创建 AWSServiceRoleForSecurityHub（主</text>
+<text x="868" y="2325" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">栈本来也会开启）</text>
+<rect x="20" y="2334" width="400" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2353" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">guardduty enable-organization-admin-account</text>
+<rect x="420" y="2334" width="440" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2353" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号成为 GuardDuty 管理员（按区域）：可加入成员、设置自动开启；不开</text>
+<text x="428" y="2369" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">启成员账号</text>
+<rect x="860" y="2334" width="520" height="44" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2353" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号尚无 detector 时可能创建 AWSServiceRoleForAmazonGuardDuty</text>
+<rect x="20" y="2378" width="400" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2397" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">organizations register-delegated-administrator（Access</text>
+<text x="28" y="2413" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Analyzer）</text>
+<rect x="420" y="2378" width="440" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2397" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号可创建组织级分析器</text>
+<rect x="860" y="2378" width="520" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2397" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">无</text>
+<rect x="20" y="2422" width="400" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2441" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">cloudtrail register-organization-delegated-admin</text>
+<rect x="420" y="2422" width="440" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2441" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号可创建组织 trail（trail 属于管理账号）</text>
+<rect x="860" y="2422" width="520" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2441" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">无</text>
+<rect x="20" y="2450" width="400" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2469" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">organizations register-delegated-administrator（sso，可选）</text>
+<rect x="420" y="2450" width="440" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2469" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">Identity Center 扫描可读取权限集与分配（需组织实例）</text>
+<rect x="860" y="2450" width="520" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2469" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">无</text>
+<rect x="20" y="2478" width="1360" height="26" fill="#f2f8fd" stroke="#d1d5db"/>
+<text x="28" y="2496" font-size="12" font-weight="bold" fill="#0972d3" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">后续（开启组织管理之后）</text>
+<rect x="20" y="2504" width="400" height="60" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2523" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">首个服务托管 StackSet 实例部署到成员账号</text>
+<rect x="420" y="2504" width="440" height="60" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2523" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">创建成员栈：secloop-org-member、事件转发、Config 记录器；监测与处置模式</text>
+<text x="428" y="2539" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">另有处置执行角色与 Runbook</text>
+<rect x="860" y="2504" width="520" height="60" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2523" font-size="11.5" font-weight="normal" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号：…StackSetsOrgMember（只能创建 stacksets-exec-* 并附加</text>
+<text x="868" y="2539" font-size="11.5" font-weight="normal" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">AdministratorAccess）；stacksets-exec-&lt;hash&gt; 为普通角色、AdministratorAccess、只</text>
+<text x="868" y="2555" font-size="11.5" font-weight="normal" fill="#d91515" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">信任管理账号的 OrgAdmin SLR，SCP 可约束</text>
+<rect x="20" y="2564" width="400" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2583" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号开启 Security Hub（create-members / 自动开启）</text>
+<rect x="420" y="2564" width="440" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2583" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">该账号产生发现，并由服务汇聚到安全账号</text>
+<rect x="860" y="2564" width="520" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2583" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号：AWSServiceRoleForSecurityHub —— 运行控制项检查、管理自身的 Config 规则</text>
+<rect x="20" y="2592" width="400" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2611" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号开启 GuardDuty（create-members / 自动开启）</text>
+<rect x="420" y="2592" width="440" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2611" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">该账号产生威胁发现，并由服务汇聚到安全账号</text>
+<rect x="860" y="2592" width="520" height="44" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2611" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号：AWSServiceRoleForAmazonGuardDuty —— 读取 EC2 / VPC / EKS / Lambda /</text>
+<text x="868" y="2627" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">S3 等数据进行分析（开启恶意软件防护时另有 SLR）</text>
+<rect x="20" y="2636" width="400" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2655" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员栈创建 AWS Config 记录器</text>
+<rect x="420" y="2636" width="440" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2655" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">记录 IAM 资源（IAM.x 控制项需要）</text>
+<rect x="860" y="2636" width="520" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2655" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">成员账号：AWSServiceRoleForConfig —— 只读记录资源配置</text>
+<rect x="20" y="2664" width="400" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="28" y="2683" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">创建组织级 Access Analyzer</text>
+<rect x="420" y="2664" width="440" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="428" y="2683" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">分析全组织的外部访问 / 未使用访问</text>
+<rect x="860" y="2664" width="520" height="28" fill="#fafafa" stroke="#d1d5db"/>
+<text x="868" y="2683" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">安全账号：AWSServiceRoleForAccessAnalyzer —— 读取各账号资源策略</text>
+<rect x="20" y="2692" width="400" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="28" y="2711" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">创建组织 trail</text>
+<rect x="420" y="2692" width="440" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="428" y="2711" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">把全组织的管理事件写入安全账号的桶（审计）</text>
+<rect x="860" y="2692" width="520" height="28" fill="#fff" stroke="#d1d5db"/>
+<text x="868" y="2711" font-size="11.5" font-weight="normal" fill="#16191f" text-anchor="start" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">管理账号：AWSServiceRoleForCloudTrail —— 管理组织 trail、读取组织</text>
+</g>
 </svg>
