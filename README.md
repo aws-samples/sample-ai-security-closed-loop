@@ -56,6 +56,8 @@ AWS 上的 AI 驱动安全闭环（SecLoop）：身份与访问管理的安全�
 
 ![看板](docs/images/dashboard.png)
 
+![公网暴露](docs/images/exposure.png)
+
 | 处置方式（Runbook 说明卡片） | 告警（按发现） |
 |---|---|
 | ![处置方式](docs/images/remediation-runbook.png) | ![告警](docs/images/alerting.png) |
