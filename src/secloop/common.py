@@ -12,6 +12,8 @@ import time
 import boto3
 from botocore.exceptions import ClientError
 
+from .severity import gd_band  # noqa: F401  (re-exported: pipeline / console_api import it from here)
+
 log = logging.getLogger()
 log.setLevel(logging.INFO)
 
@@ -69,17 +71,7 @@ def finding_account(f):
 
 # ---------------------------------------------------------------- GuardDuty findings (through Security Hub CSPM)
 def is_guardduty(f):
-    return f.get("ProductName") == "GuardDuty" or "/product/aws/guardduty" in f.get("ProductArn", "")
-
-
-def gd_band(f):
-    """GuardDuty severity (Severity.Product, 1.0-10.0) -> critical / high / medium / low (GuardDuty's own bands)."""
-    sev = (f.get("Severity") or {}).get("Product")
-    try:
-        v = float(sev)
-    except (TypeError, ValueError):
-        v = {"CRITICAL": 9.0, "HIGH": 7.0, "MEDIUM": 4.0}.get((f.get("Severity") or {}).get("Label"), 1.0)
-    return "critical" if v >= 9 else "high" if v >= 7 else "medium" if v >= 4 else "low"
+    return f.get("ProductName") == "GuardDuty" or f.get("ProductArn", "").endswith(":product/aws/guardduty")   # arn:aws:securityhub:<region>::product/aws/guardduty
 
 
 def gd_context(f):
@@ -131,10 +123,10 @@ def archive_guardduty(finding_id):
     if not m:
         return False
     acct, det, fid = m.groups()
-    gd = client("guardduty")
-    if acct != ACCOUNT:
-        det = (gd.list_detectors().get("DetectorIds") or [det])[0]
     try:
+        gd = client("guardduty")
+        if acct != ACCOUNT:
+            det = (gd.list_detectors().get("DetectorIds") or [det])[0]
         gd.archive_findings(DetectorId=det, FindingIds=[fid])
         return True
     except Exception as e:  # noqa: BLE001 - e.g. not the member's administrator
@@ -333,6 +325,20 @@ def incident_key_of(f):
     return sha256(f.get("GeneratorId"), (f.get("Resources") or [{}])[0].get("Id"), finding_account(f))
 
 
+def resolve_related(item, note):
+    """The incident's own GuardDuty finding and the findings merged into it (correlation) are resolved with it, however the
+    incident is closed (remediated and verified, rescan, status sync, notify-only)."""
+    if (item.get("product_arn") or "").endswith(":product/aws/guardduty"):   # arn:aws:securityhub:<region>::product/aws/guardduty
+        archive_guardduty(item.get("finding_id", ""))
+    for rel in item.get("related") or []:
+        try:
+            update_finding({"Id": rel["id"], "ProductArn": rel["product_arn"]}, note=note, workflow="RESOLVED")
+        except Exception as x:  # noqa: BLE001 - the merged finding may be gone; the incident itself is closed
+            log.warning("could not resolve merged finding %s: %s", rel.get("id"), x)
+        if rel.get("source") == "guardduty":
+            archive_guardduty(rel["id"])
+
+
 def close_incident(key, outcome, by):
     """Close an incident that was resolved outside the pipeline. Returns the previous item (or None)."""
     tbl = incidents()
@@ -342,6 +348,7 @@ def close_incident(key, outcome, by):
     tbl.update_item(Key={"incident_key": key}, UpdateExpression="SET #s = :s, closed_at = :t, closed_by = :b REMOVE digest_pending",
                     ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":s": "closed", ":t": now_iso(), ":b": by})
     audit("incident_close", {"incident_key": key, "outcome": outcome, "closed_by": by})
+    resolve_related(cur, f"[SecLoop] 随事件 {key[:12]} 一并关闭（{outcome}）")
     return cur
 
 

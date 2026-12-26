@@ -53,7 +53,7 @@ ORG = {"inOrganization": True, "isManagement": False, "deployment": "delegated",
                     {"id": WL, "name": "prod-app", "status": "ACTIVE", "management": False, "self": False},
                     {"id": "111122223333", "name": "sandbox", "status": "ACTIVE", "management": False, "self": False}],
        "stackSet": {"instances": 1, "byStatus": {"SUCCEEDED": 1}, "failed": []}, "lastTask": {}}
-STD = {"accounts": [{"account": SEC, "standards": ["aws-foundational-security-best-practices v1.0.0", "cis-aws-foundations-benchmark v3.0.0"], "fsbp": True},
+STD = {"generated": iso(now), "requested": "2026-12-26T09:30:00Z", "accounts": [{"account": SEC, "standards": ["aws-foundational-security-best-practices v1.0.0", "cis-aws-foundations-benchmark v3.0.0"], "fsbp": True},
                     {"account": WL, "standards": [], "fsbp": False}]}
 R = lambda p, lo, hi, c="0.0.0.0/0": {"proto": p, "from": lo, "to": hi, "cidr": c, "text": (f"{p.upper()} {lo}" if lo == hi else f"{p.upper()} {lo}-{hi}") + f" {c}" if p != "-1" else f"全部流量 {c}"}
 EXP = {"generated": iso(now), "region": "us-east-1", "accounts": [SEC, WL], "failed": {}, "groups": [
@@ -87,4 +87,14 @@ class H(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
 
+def _post(s):
+    path = s.path.split("?")[0]
+    out = {"/api/org/standards/check": {"state": "started", "requested": "2026-12-26T09:30:00Z"},
+           "/api/org/standards": {"state": "started", "requested": "2026-12-26T09:30:00Z"},
+           "/api/exposure/scan": {"state": "started"}, "/api/cost/refresh": COST}.get(path)
+    b = json.dumps(out if out is not None else {"error": "mock: not supported"}, ensure_ascii=False).encode()
+    s.send_response(202 if out is not None else 404); s.send_header("Content-Type", "application/json"); s.end_headers(); s.wfile.write(b)
+
+
+H.do_POST = _post
 http.server.ThreadingHTTPServer(("127.0.0.1", 8811), H).serve_forever()

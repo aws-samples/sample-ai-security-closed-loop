@@ -7,7 +7,7 @@ import re
 
 from boto3.dynamodb.conditions import Attr, Key
 
-from .common import ACCOUNT, REGION, acct_client, archive_guardduty, archive_own_finding, archive_snapshot, audit, client, close_incident, config, finding_account, gd_band, gd_context, in_scope, is_guardduty, principal_of, incident_key_of, incidents, log, now_iso, send_email, sha256, update_finding
+from .common import ACCOUNT, REGION, acct_client, archive_guardduty, archive_own_finding, archive_snapshot, audit, client, close_incident, config, finding_account, gd_band, gd_context, in_scope, is_guardduty, principal_of, incident_key_of, incidents, log, now_iso, resolve_related, send_email, sha256, update_finding
 
 LEVELS = ["HIGH", "MEDIUM", "LOW"]
 ADMIN_POLICY = "arn:aws:iam::aws:policy/AdministratorAccess"
@@ -518,17 +518,8 @@ def verify(e, _ctx):
 
 
 def _resolve_related(d, item, note):
-    """The incident's own GuardDuty finding and the findings merged into it (correlation) are resolved with it."""
-    if "/product/aws/guardduty" in d["finding_ref"]["ProductArn"]:
-        archive_guardduty(d["finding_ref"]["Id"])
-    for rel in item.get("related") or []:
-        ref = {"Id": rel["id"], "ProductArn": rel["product_arn"]}
-        try:
-            update_finding(ref, note=note, workflow="RESOLVED")
-        except Exception as x:  # noqa: BLE001 - the merged finding may be gone; the incident itself is closed
-            log.warning("could not resolve merged finding %s: %s", rel["id"], x)
-        if rel.get("source") == "guardduty":
-            archive_guardduty(rel["id"])
+    """Close path of the pipeline: same as common.resolve_related, with the finding reference of the decision."""
+    resolve_related(dict(item, finding_id=d["finding_ref"]["Id"], product_arn=d["finding_ref"]["ProductArn"]), note)
 
 
 def close(e, _ctx):
@@ -583,7 +574,7 @@ def loop_failure(e, _ctx):
     err = e.get("error", {})
     f = e.get("finding")
     if f and not e.get("decision"):  # failure caught at the top level: mark the incident failed so a repeat detection reopens it
-        key = sha256(f.get("GeneratorId"), (f.get("Resources") or [{}])[0].get("Id"), finding_account(f))
+        key = incident_key_of(f)   # same key as triage / sync_status (GuardDuty: type + principal, not the detector)
         try:
             incidents().update_item(Key={"incident_key": key}, UpdateExpression="SET #s = :s REMOVE approval_token",
                                     ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":s": "failed"},

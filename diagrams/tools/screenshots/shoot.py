@@ -36,7 +36,7 @@ try:
         if js:
             r = call("Runtime.evaluate", expression=js)
             if r.get("exceptionDetails"): print("JS error", name, r["exceptionDetails"].get("text"))
-            time.sleep(3)
+            time.sleep(8)   # the standards check polls its result every 5 s
         open(f"{OUT}/{name}.png", "wb").write(base64.b64decode(call("Page.captureScreenshot", format="png")["data"]))
         print("saved", name)
 finally:

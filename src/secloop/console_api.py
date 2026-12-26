@@ -6,7 +6,8 @@ Routes (all require a valid Cognito access token, checked by API Gateway before 
   GET  /api/status        stack status, caller, whether the caller may update
   GET  /api/config        config.json currently deployed (AppConfig)
   GET  /api/dashboard     read-only dashboard data
-  GET  /api/org/standards   Security Hub standards of the managed accounts; POST {"accounts": [...]} enables FSBP where none (SecLoopAdmin)
+  GET  /api/org/standards   latest Security Hub standards check of the managed accounts; POST /api/org/standards/check starts a check;
+                            POST /api/org/standards {"accounts": [...]} enables FSBP where none (SecLoopAdmin); both asynchronous (202)
   GET  /api/exposure      latest public exposure scan (security groups open to 0.0.0.0/0 or ::/0); POST /api/exposure/scan (SecLoopAdmin)
   GET  /api/cost          this month's cost of the SecLoop services (cached 1 h); POST /api/cost/refresh (SecLoopAdmin) refreshes it
   POST /api/apply         {"config": {...}}  -> regenerate the template and update the main stack   (group SecLoopAdmin)
@@ -28,7 +29,7 @@ import time
 
 from botocore.exceptions import ClientError
 
-from .common import ACCOUNT, REGION, audit, client, finding_account, gd_band, log
+from .common import ACCOUNT, REGION, audit, client, finding_account, gd_band, in_scope, log, org_scope
 from .cost import month_cost
 
 STACK = os.environ.get("MAIN_STACK", "secloop")
@@ -151,22 +152,28 @@ def _row(f, source):
             "account": finding_account(f)}
 
 
+def _dashboard_scope(viewer, errors):
+    """Which accounts the dashboard shows: the pipeline's own scope (common.in_scope: a Security Hub administrator also sees
+    findings of accounts SecLoop does not manage), narrowed to an account-scoped viewer's accounts.
+    Returns (allowed(account) -> bool, sorted scope list or None = every account). Fails closed for account-scoped viewers."""
+    try:
+        cfg = {"organization": _deployed_config(_stack()[1]).get("organization") or {}}
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"配置: {str(e)[:200]}")
+        if viewer:   # never widen an account-scoped viewer to every account because the configuration could not be read
+            return (lambda a: str(a) in set(viewer)), sorted(viewer)
+        return (lambda a: True), None
+    allowed = (lambda a: in_scope(a, cfg) and (not viewer or str(a) in set(viewer)))
+    scope = {ACCOUNT} if not cfg["organization"].get("enabled") else org_scope(cfg)
+    if viewer:
+        scope = set(viewer) & scope if scope is not None else set(viewer)
+    return allowed, (sorted(scope) if scope is not None else None)
+
+
 def dashboard(viewer=None):
     """viewer: None = every account; otherwise the account IDs an account-scoped read-only user may see."""
     errors, findings, incidents, execs = [], [], [], []
-    try:   # same scope as the pipeline (common.in_scope): a Security Hub administrator also sees findings of accounts SecLoop does not manage
-        o = _deployed_config(_stack()[1]).get("organization") or {}
-        if not o.get("enabled"):
-            scope = {ACCOUNT}
-        elif o.get("scope") == "selected":
-            scope = {str(a) for a in o.get("accounts") or []} | {ACCOUNT}
-        else:
-            scope = None
-        if viewer:
-            scope = set(viewer) & scope if scope is not None else set(viewer)
-    except Exception as e:  # noqa: BLE001
-        scope = None
-        errors.append(f"配置: {str(e)[:200]}")
+    allowed, scope = _dashboard_scope(viewer, errors)
     eq = lambda v: [{"Comparison": "EQUALS", "Value": v}]  # noqa: E731
     base = {"RecordState": eq("ACTIVE"), "WorkflowStatus": eq("NEW") + eq("NOTIFIED")}
     queries = {"secloop": {"GeneratorId": [{"Comparison": "PREFIX", "Value": "secloop/"}]},   # every account (organization mode included)
@@ -175,7 +182,7 @@ def dashboard(viewer=None):
                "guardduty": {"ProductName": eq("GuardDuty")}}
     for src, flt in queries.items():
         try:
-            findings += [_row(f, src) for f in _findings(dict(flt, **base)) if scope is None or finding_account(f) in scope]
+            findings += [_row(f, src) for f in _findings(dict(flt, **base)) if allowed(finding_account(f))]
         except Exception as e:  # noqa: BLE001
             errors.append(f"Security Hub {src}: {str(e)[:200]}")
     try:
@@ -197,7 +204,7 @@ def dashboard(viewer=None):
                 if x.get("status") not in ("closed", "failed"):
                     x.pop("closed_at", None); x.pop("closed_by", None)
                 x["account"] = dec.get("account", "")
-                if scope is not None and x["account"] not in scope:
+                if not allowed(x["account"]):
                     continue
                 x["key"] = x.pop("incident_key", "")[:16]
                 x["label"] = LEGACY.get(x.get("priority"), x.get("priority", "LOW"))
@@ -219,7 +226,7 @@ def dashboard(viewer=None):
     except Exception as e:  # noqa: BLE001
         errors.append(f"Step Functions: {str(e)[:200]}")
     return {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "account": ACCOUNT, "region": REGION, "stack": STACK,
-            "scope": sorted(scope) if scope is not None else None, "findings": findings, "incidents": incidents, "executions": execs, "errors": errors}
+            "scope": scope, "findings": findings, "incidents": incidents, "executions": execs, "errors": errors}
 
 
 _COST = {"at": 0.0, "data": None}
@@ -379,6 +386,21 @@ def _guardduty_members(cfg, scope, want, all_accts, delegated, org):
     return out
 
 
+def _org_resource_flags(cur, deployment, org_trail, analyzer_types):
+    """Which organization-level resources the stack creates. While organization mode stays on, resources SecLoop created stay
+    owned by the stack: an organization trail / analyzer that exists now may be our own, and recomputing "create only when
+    none exists" would delete it on a scope or mode change. Configs written before the "deployment" field existed come from
+    management-account deployments."""
+    keep = bool(cur.get("enabled")) and cur.get("deployment", "management") == deployment
+    own = lambda k: keep and bool(cur.get(k))   # noqa: E731
+    create_trail = own("createOrgTrail") or not org_trail
+    return {"createExternalAnalyzer": own("createExternalAnalyzer") or "ORGANIZATION" not in analyzer_types,
+            "createOrgTrail": create_trail,
+            **({k: cur.get(k, False) for k in ("orgTrailBucketExists", "orgTrailBucketPolicyExists")} if own("createOrgTrail")
+               else _trail_bucket_state(create_trail)),
+            "createUnusedAnalyzer": own("createUnusedAnalyzer") or "ORGANIZATION_UNUSED_ACCESS" not in analyzer_types}
+
+
 def _trail_bucket_state(create):
     """The organization trail bucket and its policy are retained when organization mode is turned off (audit logs);
     turning it on again must reuse them instead of creating them."""
@@ -451,17 +473,28 @@ def exposure_snapshot(viewer=None):
 
 
 def org_standards(enable=None, caller=""):
-    """Security Hub standards of the managed accounts, read (and FSBP enabled) through secloop-org-standards in the main stack."""
+    """Start the Security Hub standards check (and FSBP enablement) of the managed accounts in secloop-org-standards, without
+    waiting: it can take longer than the API's 30 s. The console polls GET /api/org/standards for a result newer than "requested"."""
+    requested = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
-        r = client("lambda").invoke(FunctionName="secloop-org-standards", Payload=json.dumps({"enable": enable or [], "caller": caller}).encode())
+        client("lambda").invoke(FunctionName="secloop-org-standards", InvocationType="Event",
+                                Payload=json.dumps({"enable": enable or [], "caller": caller, "requested": requested}).encode())
     except ClientError as e:
         if e.response["Error"]["Code"] == "ResourceNotFoundException":   # the function exists only while organization mode is on
             return 400, {"error": "组织管理未开启"}
         raise
-    out = json.loads(r["Payload"].read() or b"{}")
-    if r.get("FunctionError"):
-        return 500, {"error": str(out.get("errorMessage", "standards check failed"))[:300]}
-    return (400 if "error" in out else 200), out
+    return 202, {"state": "started", "requested": requested}
+
+
+def org_standards_result():
+    """Latest result written by secloop-org-standards (generated / requested timestamps, accounts or error)."""
+    try:
+        body = client("s3").get_object(Bucket=os.environ["ARTIFACTS_BUCKET"], Key="org/standards.json", ExpectedBucketOwner=ACCOUNT)["Body"].read()
+    except ClientError as e:
+        if e.response["Error"]["Code"] in ("NoSuchKey", "404"):
+            return {"generated": None, "accounts": []}
+        raise
+    return json.loads(body)
 
 
 def org_set(enable, caller, mode=None, scope=None, accounts=None, remove_members=False):
@@ -548,19 +581,10 @@ def org_set(enable, caller, mode=None, scope=None, accounts=None, remove_members
             return 400, {"error": "需要在组织管理账号把本账号注册为以下服务的委派管理员（或预先在组织中创建对应的组织分析器 / 组织 trail）："
                                   + ", ".join(lacking) + "。运行：" + org["bootstrapCommand"]}
     root = o.list_roots()["Roots"][0]["Id"]
-    # while organization mode stays on, resources SecLoop created stay owned by the stack: an organization trail / analyzer that
-    # exists now may be our own, and recomputing "create only when none exists" would delete it on a scope or mode change
-    keep = cur.get("enabled") and cur.get("deployment") == org["deployment"]
-    own = lambda k: bool(keep and cur.get(k))   # noqa: E731
-    create_trail = own("createOrgTrail") or not org_trail
     new_org = {"enabled": True, "orgId": org["orgId"], "rootId": root, "managementAccount": org["managementAccount"],
                "deployment": org["deployment"], "scope": scope, "accounts": accounts,
                "mode": mode if mode in MODES else cur.get("mode", "monitor"),
-               "createExternalAnalyzer": own("createExternalAnalyzer") or "ORGANIZATION" not in types,
-               "createOrgTrail": create_trail,
-               **({k: cur.get(k, False) for k in ("orgTrailBucketExists", "orgTrailBucketPolicyExists")} if own("createOrgTrail")
-                  else _trail_bucket_state(create_trail)),
-               "createUnusedAnalyzer": own("createUnusedAnalyzer") or "ORGANIZATION_UNUSED_ACCESS" not in types}
+               **_org_resource_flags(cur, org["deployment"], org_trail, types)}
     code, res = apply(cfg, caller, org=new_org)
     audit("config_change", {"changed_by": caller["user"], "organization": "enabled", "deployment": org["deployment"], "mode": new_org["mode"],
                             "scope": scope, "accounts": accounts, "steps": steps})
@@ -632,7 +656,9 @@ def handler(event, ctx):
         if method == "GET" and path == "/api/org":
             return _resp(200, org_status())
         if method == "GET" and path == "/api/org/standards":
-            return _resp(*org_standards())
+            return _resp(200, org_standards_result())
+        if method == "POST" and path == "/api/org/standards/check":
+            return _resp(*org_standards(None, caller["user"]))
         if method == "POST" and path == "/api/org/standards":
             if ADMIN_GROUP not in caller["groups"]:
                 return _resp(403, {"error": "只有 SecLoopAdmin 组成员可以开启安全标准"})

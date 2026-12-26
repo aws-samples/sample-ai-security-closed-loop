@@ -17,7 +17,7 @@ class Tbl:
         _,n,val=KeyConditionExpression; return {"Items":[copy.deepcopy(x) for x in s.d.values() if x.get(n)==val]}
 T=Tbl(); notes=[]; audits=[]
 pipeline.incidents=lambda: T
-pipeline.update_finding=lambda ref,**k: notes.append((ref["Id"],k))
+pipeline.update_finding=common.update_finding=lambda ref,**k: notes.append((ref["Id"],k))
 pipeline.audit=lambda kind,data: audits.append((kind,data))
 import importlib
 mjs=json.load(open("/tmp/sl/v2/cfg-gd.json"))
@@ -90,7 +90,7 @@ check("not merged for non-overlapping activity", not r.get("skip"), r)
 T.d.clear(); d=pipeline.triage({"finding":gd("f13","TTPs/Defense Evasion/Stealth:IAMUser-CloudTrailLoggingDisabled",2.0,key("AssumedRole","secloop-console-cfn"))},None)
 check("self_caused flagged", d.get("self_caused") is True, d.get("self_caused"))
 # 10 close resolves related + archives GD
-arch=[]; pipeline.archive_guardduty=lambda fid: arch.append(fid) or True; pipeline.archive_own_finding=lambda *a,**k: None; pipeline._publish=lambda *a,**k: None
+arch=[]; pipeline.archive_guardduty=common.archive_guardduty=lambda fid: arch.append(fid) or True; pipeline.archive_own_finding=lambda *a,**k: None; pipeline._publish=lambda *a,**k: None
 T.d.clear(); notes.clear()
 dc=pipeline.triage({"finding":ct("c7","trail_tamper",f"arn:aws:sts::{A}:assumed-role/ops/s")},None)
 pipeline.triage({"finding":gd("f14","TTPs/Defense Evasion/Stealth:IAMUser-CloudTrailLoggingDisabled",2.0,key("AssumedRole","ops"))},None)

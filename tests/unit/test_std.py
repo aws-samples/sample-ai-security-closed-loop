@@ -26,7 +26,7 @@ collect.org_accounts = lambda c: list(shs) + ["999999999999"]
 collect.acct_client = lambda n, a: shs[a]
 collect.client = lambda n: object()
 collect.audit = lambda k, d: audits.append((k, d))
-r = {x["account"]: x for x in collect.org_standards_handler({}, None)["accounts"]}
+r = {x["account"]: x for x in collect._org_standards({})["accounts"]}
 check("report: own account FSBP", r["111111111111"]["fsbp"] and r["111111111111"]["standards"] == ["aws-foundational-security-best-practices v1.0.0"], r["111111111111"])
 check("report: no standard", r["222222222222"]["standards"] == [] and not r["222222222222"]["fsbp"])
 check("report: CIS only counts as standard", r["333333333333"]["standards"] == ["cis-aws-foundations-benchmark v3.0.0"] and not r["333333333333"]["fsbp"])
@@ -34,7 +34,7 @@ check("report: error kept per account", "AccessDenied" in r["444444444444"].get(
 check("report: DELETING ignored", r["555555555555"]["standards"] == [])
 check("report: management account skipped with note", "管理账号" in r["999999999999"].get("error", ""))
 check("report only: nothing enabled", not any(s.enabled for s in shs.values()) and not audits)
-r = {x["account"]: x for x in collect.org_standards_handler({"enable": ["222222222222", "333333333333", "555555555555", "777777777777", "999999999999"], "caller": "u"}, None)["accounts"]}
+r = {x["account"]: x for x in collect._org_standards({"enable": ["222222222222", "333333333333", "555555555555", "777777777777", "999999999999"], "caller": "u"})["accounts"]}
 check("enable: no-standard account gets FSBP", shs["222222222222"].enabled == [{"StandardsArn": fs}] and r["222222222222"].get("enabled"))
 check("enable: account with CIS untouched", shs["333333333333"].enabled == [])
 check("enable: DELETING-only treated as none -> enabled", shs["555555555555"].enabled == [{"StandardsArn": fs}])
@@ -42,7 +42,7 @@ check("enable: unmanaged account ignored", "777777777777" not in r)
 check("enable: audited per account", sorted(d["account"] for k, d in audits) == ["222222222222", "555555555555"], audits)
 collect.org_enabled = lambda c: False
 check("ruleset ARN parsed", collect._std_name(cis) == "cis-aws-foundations-benchmark v1.2.0", collect._std_name(cis))
-check("org off -> error", "error" in collect.org_standards_handler({}, None))
+check("org off -> error", "error" in collect._org_standards({}))
 
 # _remove_members
 from secloop import console_api as api

@@ -259,7 +259,7 @@ R["CollectorRole"] = role("collector", "lambda.amazonaws.com", [APPCFG, AUDIT,
     {"Effect": "Allow", "Action": ["iam:GetAccountAuthorizationDetails", "iam:ListAccessKeys", "iam:GetLoginProfile"], "Resource": "*"},
     # public exposure scan: security groups and the network interfaces using them (read-only, no resource type in IAM)
     {"Effect": "Allow", "Action": ["ec2:DescribeSecurityGroups", "ec2:DescribeNetworkInterfaces"], "Resource": "*"},
-    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{CODE_BUCKET}/exposure/*"}])
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": [f"arn:aws:s3:::{CODE_BUCKET}/exposure/*", f"arn:aws:s3:::{CODE_BUCKET}/org/*"]}])
 # SES: send only from the configured sender address (identity ARN of the address or of its domain)
 SES_FROM = CFG["notify"].get("ses", {}).get("from", "")
 # configuration-set/*: an identity may have a default configuration set, which SendEmail also authorizes against

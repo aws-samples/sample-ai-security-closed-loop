@@ -69,10 +69,26 @@ export default function Organization({stack}) {
   const [mode, setMode] = useState("monitor"), [scope, setScope] = useState("all"), [picked, setPicked] = useState([]);
   const [removeMembers, setRemoveMembers] = useState(false);
   const [std, setStd] = useState(null);   // Security Hub standards of the managed accounts: null | {loading} | {accounts} | {error}
+  const stdTimer = useRef(null);
+  /* the check runs asynchronously (large organizations take longer than an API request): start it, then poll for a result
+     newer than the request (at most ~5 minutes) */
   const checkStd = async (enable) => {
+    clearInterval(stdTimer.current);
     setStd({loading: true});
-    try { setStd(await (enable ? api("/api/org/standards", {accounts: enable}) : api("/api/org/standards"))); } catch (e) { setStd({error: e.message}); }
+    let req;
+    try { req = await (enable ? api("/api/org/standards", {accounts: enable}) : api("/api/org/standards/check", {})); }
+    catch (e) { return setStd({error: e.message}); }
+    let n = 0;
+    stdTimer.current = setInterval(async () => {
+      n += 1;
+      try {
+        const r = await api("/api/org/standards");
+        if (r.generated && r.requested >= req.requested) { clearInterval(stdTimer.current); setStd(r); }
+        else if (n > 60) { clearInterval(stdTimer.current); setStd({error: "检查仍在进行，稍后再点“检查”查看结果"}); }
+      } catch (e) { clearInterval(stdTimer.current); setStd({error: e.message}); }
+    }, 5000);
   };
+  useEffect(() => () => clearInterval(stdTimer.current), []);
   const timer = useRef(null);
   const load = async () => { setErr(""); try { setSt(await api("/api/org")); } catch (e) { setErr(e.message); } };
   useEffect(() => { if (stack?.mode === "cloud") load(); return () => clearInterval(timer.current); }, [stack?.mode]);

@@ -21,6 +21,8 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+from secloop.severity import gd_band  # noqa: E402  (same GuardDuty bands as the hosted console; no AWS SDK needed)
 HOST, PORT = "127.0.0.1", int(os.environ.get("SECLOOP_CONSOLE_PORT", "8765"))
 STACK = os.environ.get("STACK_NAME", "secloop")
 REGION = os.environ.get("SECLOOP_REGION", "us-east-1")   # ignore ambient AWS_REGION: the stack runs in us-east-1
@@ -120,10 +122,8 @@ def _finding_row(f, source):
     rule = udf.get("secloop_rule")
     if not rule:
         cid = (f.get("Compliance") or {}).get("SecurityControlId", "")
-        sev = (f.get("Severity") or {}).get("Product")
-        band = ("critical" if float(sev) >= 9 else "high" if float(sev) >= 7 else "medium" if float(sev) >= 4 else "low") if isinstance(sev, (int, float)) else "low"
         rule = (("cspm:" + cid.replace(".", "_")) if cid.startswith("IAM.") else ("ct:" + pf["secloop/rule"]) if pf.get("secloop/rule")
-                else ("gd:" + band) if source == "guardduty" else source)
+                else ("gd:" + gd_band(f)) if source == "guardduty" else source)
     return {"source": source, "rule": rule, "label": udf.get("secloop_label") or SEV_TO_LABEL.get((f.get("Severity") or {}).get("Label"), "LOW"),
             "triaged": bool(udf.get("secloop_incident") or udf.get("secloop_label")), "workflow": (f.get("Workflow") or {}).get("Status", ""), "updated": f.get("UpdatedAt", "")}
 

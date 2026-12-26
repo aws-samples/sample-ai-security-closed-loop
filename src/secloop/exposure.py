@@ -141,11 +141,12 @@ def scan(ec2, account, region):
     if open_groups:
         ids = list(open_groups)
         for i in range(0, len(ids), 200):   # filter values per call
-            for page in ec2.get_paginator("describe_network_interfaces").paginate(Filters=[{"Name": "group-id", "Values": ids[i:i + 200]}]):
+            chunk = set(ids[i:i + 200])     # an interface with groups in several chunks is returned once per chunk
+            for page in ec2.get_paginator("describe_network_interfaces").paginate(Filters=[{"Name": "group-id", "Values": sorted(chunk)}]):
                 for eni in page["NetworkInterfaces"]:
                     res = resource_of_eni(eni)
                     for g in eni.get("Groups", []):
-                        if g["GroupId"] in users:
+                        if g["GroupId"] in chunk:
                             users[g["GroupId"]].append(res)
     out = []
     for gid, g in open_groups.items():

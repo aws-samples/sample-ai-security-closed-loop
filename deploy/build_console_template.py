@@ -203,7 +203,8 @@ R["ApiRole"] = {"Type": "AWS::IAM::Role", "Properties": {"RoleName": "secloop-co
         {"Effect": "Allow", "Action": "iam:PassRole", "Resource": att("CfnRole", "Arn"), "Condition": {"StringEquals": {"iam:PassedToService": "cloudformation.amazonaws.com"}}},
         {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": sub("arn:aws:s3:::${CodeBucket}/templates/*")},
         # public exposure page: read the latest scan, start a scan (SecLoopAdmin, checked in the API)
-        {"Effect": "Allow", "Action": "s3:GetObject", "Resource": sub("arn:aws:s3:::${CodeBucket}/exposure/latest.json")},
+        {"Effect": "Allow", "Action": "s3:GetObject", "Resource": [sub("arn:aws:s3:::${CodeBucket}/exposure/latest.json"),
+                                                                   sub("arn:aws:s3:::${CodeBucket}/org/standards.json")]},
         {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-exposure-scanner")},
         {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": [sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-console-api"),
                                                                              sub("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:secloop-org-standards")]},

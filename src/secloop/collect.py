@@ -465,9 +465,23 @@ def _std_name(arn):
 
 
 def org_standards_handler(event, _ctx):
-    """Invoked by the console API (organization page). {"enable": [account IDs]} enables FSBP in those of them that are managed and
-    have no standard enabled; without it, only reports. IAM.x controls need a standard: an account added to Security Hub as a
-    member does not necessarily get the default standards (only new accounts under auto-enable do)."""
+    """Invoked asynchronously by the console API (organization page). {"enable": [account IDs]} enables FSBP in those of them that
+    are managed and have no standard enabled; without it, only reports. IAM.x controls need a standard: an account added to
+    Security Hub as a member does not necessarily get the default standards (only new accounts under auto-enable do).
+    The result is written to s3://<artifacts>/org/standards.json for the console (a large organization takes longer than the
+    API's 30 s)."""
+    try:
+        out = _org_standards(event)
+    except Exception as e:  # noqa: BLE001 - the console shows the error instead of waiting forever
+        log.exception("standards check failed")
+        out = {"error": str(e)[:300]}
+    out = dict(out, generated=now_iso(), requested=event.get("requested", ""), enabled=sorted(event.get("enable") or []))
+    client("s3").put_object(Bucket=os.environ["ARTIFACTS_BUCKET"], Key="org/standards.json", ContentType="application/json",
+                            Body=json.dumps(out, ensure_ascii=False).encode())
+    return out
+
+
+def _org_standards(event):
     cfg = config()
     if not org_enabled(cfg):
         return {"error": "组织管理未开启"}
@@ -507,12 +521,19 @@ def exposure_handler(event, _ctx):
         return {"imported": 0, "reason": "disabled"}
     accounts = org_accounts(cfg) if org_enabled(cfg) else [ACCOUNT]
     groups, failed, total, archived = [], {}, 0, 0
-    for acct in accounts:
+
+    def read(acct):   # read-only Describe calls: in parallel (large organizations within the Lambda timeout)
         try:
-            found = exposure.scan(acct_client("ec2", acct), acct, REGION)
+            return acct, exposure.scan(acct_client("ec2", acct), acct, REGION), None
         except Exception as e:  # noqa: BLE001 - one account (e.g. member role not deployed yet) must not stop the others
             log.exception("exposure scan failed for %s", acct)
-            failed[acct] = str(e)[:200]
+            return acct, None, str(e)[:200]
+    client("sts"), client("ec2")   # create the shared clients before the threads (client creation is not thread-safe)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        results = list(ex.map(read, accounts))
+    for acct, found, err in results:   # findings and reconciliation: one account at a time
+        if err is not None:
+            failed[acct] = err
             continue
         groups += found
         findings = [_exposure_finding(g) for g in found if g["resources"]]
