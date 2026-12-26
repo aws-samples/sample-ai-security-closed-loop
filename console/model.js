@@ -238,6 +238,14 @@ const MATCH_TO_LABELS = {"IAM 高权限扫描":["iam:admin","iam:other"], "Ident
                          "GuardDuty IAM":["gd:critical","gd:high","gd:medium","gd:low"], "GuardDuty EC2":["gd:critical","gd:high","gd:medium","gd:low"],
                          "GuardDuty 其他":["gd:critical","gd:high","gd:medium","gd:low"],
                          "ct:sg_open_world":["ct:sg_open_world","ct:sg_open_web"], "公网暴露扫描":["exposure:sensitive","exposure:open","exposure:web"]};
+/* playbooks chosen by the affected resource rather than by a rule: the page shows what they match, the labels only give the severity */
+const MATCH_TITLES = {"GuardDuty IAM": "GuardDuty：IAM 用户 / 角色相关发现（凭证外泄、异常 API 调用等，按发现类型判断）",
+                      "GuardDuty EC2": "GuardDuty：EC2 相关发现（挖矿、后门、木马、恶意通信、运行时可疑命令）",
+                      "GuardDuty 其他": "GuardDuty：其他发现（S3、EKS、RDS、Lambda 等）"};
+function playbookTitle(pb) {
+  const t = pb.match.split("/").map(x => x.trim()).filter(x => MATCH_TITLES[x]);
+  return t.length ? t.map(x => MATCH_TITLES[x]).join("；") : "";
+}
 function playbookLabels(pb) {
   const ids = new Set(LABEL_RULES.map(r => r.id));
   return pb.match.split("/").map(t => t.trim()).flatMap(t => MATCH_TO_LABELS[t] || (/^IAM\.\d+$/.test(t) ? ["cspm:" + t.replace(".", "_")] : [t])).filter(id => ids.has(id));
@@ -623,7 +631,7 @@ function enumFor(path) {
   return null;
 }
 
-const M = {LEVELS, LABEL_RULES, recipientsOf, RUNBOOK_CATALOG, playbookLabels, DEPLOYED_CT_RULES, TA_CHECKS, TA_IMPORT_MODES, taImportPlan, cspmControlsToDisable, PREREQS, requiredPrereqs, CT_RULES, BATCH_RULE_LAYERS, PLAYBOOKS, APPROVAL_MODES, APPROVAL_METHODS, CHANNELS, WHEN_OPTS, PRICES, SIZING, SOURCES, EVIDENCE, FREQ_OPTS, ROUTES, RNAME, LAYERS, PRIOS, DEFAULT_MATRIX, DEFAULT_ROOTCAUSE, RECTYPES,
+const M = {LEVELS, LABEL_RULES, recipientsOf, RUNBOOK_CATALOG, playbookLabels, playbookTitle, DEPLOYED_CT_RULES, TA_CHECKS, TA_IMPORT_MODES, taImportPlan, cspmControlsToDisable, PREREQS, requiredPrereqs, CT_RULES, BATCH_RULE_LAYERS, PLAYBOOKS, APPROVAL_MODES, APPROVAL_METHODS, CHANNELS, WHEN_OPTS, PRICES, SIZING, SOURCES, EVIDENCE, FREQ_OPTS, ROUTES, RNAME, LAYERS, PRIOS, DEFAULT_MATRIX, DEFAULT_ROOTCAUSE, RECTYPES,
            ENUMS, enumFor, defaults, merge, ingestCosts, analysisCosts, auditCosts, estRecords, validate, costs};
 if (typeof module !== "undefined" && module.exports) module.exports = M; else root.SecLoopModel = M;
 })(typeof window !== "undefined" ? window : globalThis);

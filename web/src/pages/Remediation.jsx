@@ -38,7 +38,7 @@ function RunbookCard({pb, onPick}) {
 }
 
 export default function Remediation({cfg, edit, updateBtn}) {
-  const rows = cfg.routing.playbooks.map((pb, i) => ({pb, i, ids: M.playbookLabels(pb)})).filter(x => x.ids.length);
+  const rows = cfg.routing.playbooks.map((pb, i) => ({pb, i, ids: M.playbookLabels(pb), title: M.playbookTitle(pb)})).filter(x => x.ids.length);
   const setExec = (i, v) => edit(c => {
     const pb = c.routing.playbooks[i];
     if (v === "notify") { if (pb.action.startsWith("AUTO_")) pb.autoAction = pb.action; pb.action = "NOTIFY"; }
@@ -52,7 +52,9 @@ export default function Remediation({cfg, edit, updateBtn}) {
       header={<Header variant="h2" counter={`(${rows.filter(x => x.pb.on).length}/${rows.length})`}>处置剧本</Header>}
       columnDefinitions={[
         {id: "on", header: "启用", width: 80, cell: ({pb, i}) => <Toggle checked={!!pb.on} ariaLabel={pb.id} onChange={({detail}) => edit(c => { c.routing.playbooks[i].on = detail.checked; })} />},
-        {id: "find", header: "发现", cell: ({ids}) => <SpaceBetween size="xxxs">{ids.map(id => <span key={id}>{RULE_NAME[id]}</span>)}</SpaceBetween>},
+        {id: "find", header: "发现", cell: ({ids, title}) => title   // GuardDuty: chosen by the affected resource; the label comes from the severity
+          ? <SpaceBetween size="xxxs"><span>{title}</span><Muted>标签按 GuardDuty 严重度（严重 / 高 / 中 / 低），见“风险等级”页</Muted></SpaceBetween>
+          : <SpaceBetween size="xxxs">{ids.map(id => <span key={id}>{RULE_NAME[id]}</span>)}</SpaceBetween>},
         {id: "notify", header: "通知方式", width: 200, cell: ({ids}) => <SpaceBetween size="xxxs">{ids.map(id => <SpaceBetween key={id} direction="horizontal" size="xs">
           <LabelBadge cfg={cfg} level={cfg.risk.labels[id]} /><Muted>{whenName[(cfg.notify.rules[id] || {}).when] || "立即告警"}</Muted></SpaceBetween>)}</SpaceBetween>},
         {id: "exec", header: "执行方式", width: 170, cell: ({pb, i}) => <Select selectedOption={{value: execOf(pb), label: Object.fromEntries(EXEC)[execOf(pb)]}}

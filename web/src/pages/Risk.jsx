@@ -18,7 +18,7 @@ import {M, LV, LabelBadge, Muted} from "../common.jsx";
 
 export const GROUPS = [...new Set(M.LABEL_RULES.map(r => r.group))];
 /* group filter + text filter + pagination shared by the label and alerting tables */
-export function useRuleFilter(pageSize = 15) {
+export function useRuleFilter(pageSize = 100) {   // all rules on one page (filter by source to narrow down)
   const [group, setGroup] = useState(null), [q, setQ] = useState(""), [page, setPage] = useState(1);
   const all = M.LABEL_RULES.filter(r => (!group || r.group === group.value) && (!q || (r.name + r.id).toLowerCase().includes(q.toLowerCase())));
   const items = all.slice((page - 1) * pageSize, page * pageSize);

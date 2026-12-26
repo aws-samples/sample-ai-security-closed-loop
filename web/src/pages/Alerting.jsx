@@ -14,7 +14,7 @@ import {LabelBadge, Muted, EmailsInput, WHEN, opt, pick} from "../common.jsx";
 import {useRuleFilter} from "./Risk.jsx";
 
 export default function Alerting({cfg, edit, updateBtn}) {
-  const n = cfg.notify, f = useRuleFilter(20);
+  const n = cfg.notify, f = useRuleFilter();
   const rule = (id) => n.rules[id] || {when: "immediate", to: []};
   const setRule = (id, k, v) => edit(c => { c.notify.rules[id] = {...rule(id), [k]: v}; });
   const dflt = n.defaultTo.join(", ") || "（未填写默认收件人）";
